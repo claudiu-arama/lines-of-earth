@@ -1,62 +1,101 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
-import { LAYER_KEYS, MAP_PRESETS } from "constants/layerConfigs";
+import { LAYERS } from "constants/layerConfigs";
 import { SCALE_BASE } from "constants/staticConstants";
 
-import type { CanvasCoords } from "../../types/globals.types";
-type mapPresets = {
-  [key: string]: {
-    color: string;
-    weight?: number;
-    minScale: number;
+import type { CanvasCoords, Themes } from "../../types/globals.types";
+
+type DrawProps = {
+  pathObjects: Record<string, Path2D> | null;
+  visibleLayers: Record<string, boolean>;
+  layerColors: Record<string, string>;
+  theme: Themes;
+};
+
+// Single place that decides the background, shared by drawFull and drawPan.
+const resolveBackground = (
+  layerColors: Record<string, string>,
+  theme: Themes
+) => layerColors.canvas || theme.colors.canvas;
+
+const measureSurface = (surface: HTMLDivElement) => {
+  const { width, height } = getComputedStyle(surface);
+  return {
+    width: parseFloat(width),
+    height: parseFloat(height),
+    dpr: window.devicePixelRatio || 1
   };
 };
 
 export const useDrawLogic = (
   canvasRef: React.RefObject<HTMLCanvasElement | null>,
+  canvasSurfaceRef: React.RefObject<HTMLDivElement | null>,
   pathObjects: Record<string, Path2D> | null,
   transformRef: React.RefObject<CanvasCoords>,
   visibleLayers: Record<string, boolean>,
-  layerColors: Record<string, string>
+  layerColors: Record<string, string>,
+  theme: Themes
 ) => {
   const ctxRef = useRef<CanvasRenderingContext2D>(null);
   const offscreenRef = useRef<OffscreenCanvas | null>(null);
   const baseTransformRef = useRef<CanvasCoords | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastDrawRef = useRef<{
+    paths: Record<string, Path2D>;
+    width: number;
+    height: number;
+    dpr: number;
+  } | null>(null);
 
-  const latestPropsRef = useRef<any>({});
-  latestPropsRef.current = { pathObjects, visibleLayers, layerColors };
+  const latestPropsRef = useRef<DrawProps>({
+    pathObjects,
+    visibleLayers,
+    layerColors,
+    theme
+  });
+  latestPropsRef.current = { pathObjects, visibleLayers, layerColors, theme };
+
   //expensive draw
   const drawFull = useCallback(() => {
     const canvas = canvasRef.current;
+    const surface = canvasSurfaceRef.current;
 
     const {
       pathObjects: currentPaths,
       visibleLayers: currentVisible,
-      layerColors: currentColors
+      layerColors: currentColors,
+      theme: currentTheme
     } = latestPropsRef.current;
 
-    if (!canvas || !currentPaths) return;
+    if (!canvas || !surface || !currentPaths) return;
 
-    if (!ctxRef.current) {
-      ctxRef.current = canvas.getContext("2d", {
-        alpha: 1,
-        desynchronized: true
-      }) as CanvasRenderingContext2D | null;
+    const {
+      width: displayWidth,
+      height: displayHeight,
+      dpr
+    } = measureSurface(surface);
+    if (!displayWidth || !displayHeight) return;
+
+    const ctx = (ctxRef.current ??= canvas.getContext("2d"));
+    const previousDraw = lastDrawRef.current;
+    const transform = transformRef.current;
+    if (previousDraw?.paths === currentPaths) {
+      // Keep the map point under the center of the old canvas centered.
+      transform.x += (displayWidth - previousDraw.width) / 2;
+      transform.y += (displayHeight - previousDraw.height) / 2;
+    } else {
+      transform.x = displayWidth / 2;
+      transform.y = displayHeight / 2;
     }
-    const ctx = ctxRef.current;
-    const dpr = window.devicePixelRatio || 1;
 
-    const displayWidth = canvas.clientWidth;
-    const displayHeight = canvas.clientHeight;
-    canvas.width = Math.round(displayWidth * dpr);
-    canvas.height = Math.round(displayHeight * dpr);
+    const bitmapWidth = Math.round(displayWidth * dpr);
+    const bitmapHeight = Math.round(displayHeight * dpr);
 
-    const { scale, x, y } = transformRef.current;
+    const { scale, x, y } = transform;
     const multiplier = scale > SCALE_BASE ? 2 : 1;
 
-    const targetWidth = canvas.width * multiplier;
-    const targetHeight = canvas.height * multiplier;
+    const targetWidth = bitmapWidth * multiplier;
+    const targetHeight = bitmapHeight * multiplier;
 
     if (
       !offscreenRef.current ||
@@ -70,19 +109,14 @@ export const useDrawLogic = (
       "2d"
     ) as CanvasRenderingContext2D | null;
 
-    const bgColor =
-      currentColors["canvas"] ||
-      MAP_PRESETS[0].config.canvas.color ||
-      "#fbfffa";
-
     offCtx?.clearRect(0, 0, targetWidth, targetHeight);
     if (offCtx) {
-      offCtx.fillStyle = bgColor;
+      offCtx.fillStyle = resolveBackground(currentColors, currentTheme);
     }
     offCtx?.fillRect(0, 0, targetWidth, targetHeight);
 
-    const offsetX = multiplier > 1 ? Math.round(canvas.width / 2) : 0;
-    const offsetY = multiplier > 1 ? Math.round(canvas.height / 2) : 0;
+    const offsetX = multiplier > 1 ? Math.round(bitmapWidth / 2) : 0;
+    const offsetY = multiplier > 1 ? Math.round(bitmapHeight / 2) : 0;
 
     offCtx?.save();
     offCtx?.translate(offsetX, offsetY);
@@ -90,53 +124,65 @@ export const useDrawLogic = (
     offCtx?.translate(x, y);
     offCtx?.scale(scale, scale);
 
-    if (currentVisible.water && currentPaths.waterFill) {
-      offCtx?.save();
-      if (offCtx) {
-        offCtx.fillStyle =
-          currentColors["water"] || MAP_PRESETS[0].config.water.color;
-        offCtx.globalAlpha = 1;
-        offCtx.fill(currentPaths.waterFill, "nonzero");
-        offCtx.restore();
-      }
+    // Water fill is drawn first, underneath every stroke. It ignores minScale
+    if (offCtx && currentVisible.water && currentPaths.waterFill) {
+      offCtx.save();
+      offCtx.fillStyle = currentColors.water || currentTheme.colors.water;
+      offCtx.globalAlpha = 1;
+      offCtx.fill(currentPaths.waterFill, "nonzero");
+      offCtx.restore();
     }
+
     if (offCtx) {
       offCtx.lineJoin = "round";
       offCtx.lineCap = "round";
     }
-    for (let i = 0; i < LAYER_KEYS.length; i++) {
-      const key = LAYER_KEYS[i];
-      const config = (MAP_PRESETS[0].config as mapPresets)[key];
-      if (!currentVisible[key] || scale <= config.minScale) continue;
-      const path = currentPaths[key];
+
+    for (const layer of LAYERS) {
+      if (!currentVisible[layer.key] || scale <= layer.minScale) continue;
+      const path = currentPaths[layer.key];
       if (!path) continue;
       if (offCtx) {
-        offCtx.strokeStyle = currentColors[key] || config.color;
-        offCtx.lineWidth = Math.max(
-          config?.weight ? config.weight / scale : 0.25,
-          0.25
-        );
+        offCtx.strokeStyle =
+          currentColors[layer.key] || currentTheme.colors[layer.key];
+        offCtx.lineWidth = Math.max(layer.weight / scale, 0.25);
       }
       offCtx?.stroke(path);
     }
 
     offCtx?.restore();
 
-    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    if (canvas.width !== bitmapWidth) canvas.width = bitmapWidth;
+    if (canvas.height !== bitmapHeight) canvas.height = bitmapHeight;
+    ctx?.clearRect(0, 0, bitmapWidth, bitmapHeight);
     ctx?.drawImage(
       offscreen,
       offsetX,
       offsetY,
-      canvas.width,
-      canvas.height,
+      bitmapWidth,
+      bitmapHeight,
       0,
       0,
-      canvas.width,
-      canvas.height
+      bitmapWidth,
+      bitmapHeight
     );
 
+    // Present the bitmap at the size it was drawn for, even while the frame resizes.
+    if (previousDraw?.width !== displayWidth) {
+      canvas.style.width = `${displayWidth}px`;
+    }
+    if (previousDraw?.height !== displayHeight) {
+      canvas.style.height = `${displayHeight}px`;
+    }
+
     baseTransformRef.current = { ...transformRef.current };
-  }, [canvasRef, transformRef]);
+    lastDrawRef.current = {
+      paths: currentPaths,
+      width: displayWidth,
+      height: displayHeight,
+      dpr
+    };
+  }, [canvasRef, canvasSurfaceRef, transformRef]);
   //cheap-er draw
   const drawPan = useCallback(() => {
     const canvas = canvasRef.current;
@@ -145,13 +191,7 @@ export const useDrawLogic = (
       return;
     }
 
-    if (!ctxRef.current) {
-      ctxRef.current = canvas.getContext("2d", {
-        alpha: 1,
-        desynchronized: true
-      }) as CanvasRenderingContext2D | null;
-    }
-    const ctx = ctxRef.current;
+    const ctx = (ctxRef.current ??= canvas.getContext("2d"));
     const dpr = window.devicePixelRatio || 1;
 
     const dx = (transformRef.current.x - baseTransformRef.current.x) * dpr;
@@ -166,13 +206,10 @@ export const useDrawLogic = (
     const sourceX = Math.round(offsetX - dx);
     const sourceY = Math.round(offsetY - dy);
 
-    const { layerColors: currentColors } = latestPropsRef.current;
-    const bgColor =
-      currentColors["canvas"] ||
-      MAP_PRESETS[0].config.canvas.color ||
-      "#fbfffa";
+    const { layerColors: currentColors, theme: currentTheme } =
+      latestPropsRef.current;
     if (ctx) {
-      ctx.fillStyle = bgColor;
+      ctx.fillStyle = resolveBackground(currentColors, currentTheme);
     }
     ctx?.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -200,6 +237,7 @@ export const useDrawLogic = (
   const drawSceneFull = useCallback(() => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => {
+      timeoutRef.current = null;
       drawFull();
     }, 50);
   }, [drawFull]);
@@ -213,15 +251,48 @@ export const useDrawLogic = (
     };
   }, [canvasRef]);
 
-  useLayoutEffect(() => {
-    latestPropsRef.current = { pathObjects, visibleLayers, layerColors };
-
+  const redrawNow = useCallback(() => {
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     }
     drawFull();
-  }, [pathObjects, visibleLayers, layerColors, drawFull]);
+  }, [drawFull]);
 
-  return { drawScene, drawSceneFull };
+  // Redraw whenever anything that affects the picture changes.
+  useLayoutEffect(() => {
+    redrawNow();
+  }, [pathObjects, visibleLayers, layerColors, theme, redrawNow]);
+
+  const redrawOnResize = useCallback(() => {
+    const surface = canvasSurfaceRef.current;
+    if (!surface || !latestPropsRef.current.pathObjects) return;
+
+    const { width, height, dpr } = measureSurface(surface);
+    if (!width || !height) return;
+
+    const lastDraw = lastDrawRef.current;
+    if (
+      lastDraw?.width !== width ||
+      lastDraw.height !== height ||
+      lastDraw.dpr !== dpr
+    ) {
+      redrawNow();
+    }
+  }, [canvasSurfaceRef, redrawNow]);
+
+  useLayoutEffect(() => {
+    const surface = canvasSurfaceRef.current;
+    if (!surface) return;
+
+    const observer = new ResizeObserver(redrawOnResize);
+    observer.observe(surface);
+    window.addEventListener("resize", redrawOnResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", redrawOnResize);
+    };
+  }, [canvasSurfaceRef, redrawOnResize]);
+
+  return { drawScene, drawSceneFull, redrawOnResize };
 };

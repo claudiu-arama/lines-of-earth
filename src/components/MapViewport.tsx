@@ -1,14 +1,19 @@
-import { FRAME_CONFIG, MAP_PRESETS } from "constants/layerConfigs";
+import { FRAME_CONFIG, THEMES } from "constants/layerConfigs";
 
 import { CityLabel } from "./CityLabel";
 
 import styles from "./MapViewport.module.scss";
+
+import type { FrameStyle } from "constants/layerConfigs";
+import type { RefObject } from "react";
 
 // TODO: replace `any` with proper types
 //TODO: refactor and use Context API to avoid prop drilling
 
 export function MapViewport({
   canvasRef,
+  canvasSurfaceRef,
+  cityLabelRef,
   mapViewportRef,
   isRoadFetching,
   mirrorIndex,
@@ -26,9 +31,12 @@ export function MapViewport({
   isRoadError,
   layerColors,
   queryCity,
-  labelSettings
+  labelSettings,
+  cityLabelColor
 }: {
   canvasRef: any;
+  canvasSurfaceRef: RefObject<HTMLDivElement | null>;
+  cityLabelRef: RefObject<HTMLDivElement | null>;
   mapViewportRef: any;
   isRoadFetching: any;
   mirrorIndex: number | null;
@@ -36,7 +44,7 @@ export function MapViewport({
   pathObjects: Record<string, Path2D> | null;
   showFrame: any;
   frameOrientation: any;
-  frameStyle: any;
+  frameStyle: FrameStyle;
   bgImageLoaded: any;
   bgImageError: any;
   bgImageSource: any;
@@ -47,17 +55,25 @@ export function MapViewport({
   layerColors: any;
   queryCity: any;
   labelSettings: any;
+  cityLabelColor: string;
 }) {
   const hasMap = !!pathObjects;
 
   const frameCSSVars = {
-    "--mat": `${FRAME_CONFIG.mat}px`,
+    "--mat": `${FRAME_CONFIG.mat[frameStyle]}px`,
+    "--frame-paper": FRAME_CONFIG.paper,
+    "--frame-ink": FRAME_CONFIG.ink,
+    "--frame-modern-ink": FRAME_CONFIG.modernInk,
     "--inner-b1": `${FRAME_CONFIG.innerBorder1}px`,
     "--inner-gap": `${FRAME_CONFIG.innerGap}px`,
     "--inner-b2": `${FRAME_CONFIG.innerBorder2}px`,
     "--spread-b2": `${FRAME_CONFIG.innerBorder2}px`,
     "--spread-gap": `${FRAME_CONFIG.innerBorder2 + FRAME_CONFIG.innerGap}px`,
-    "--spread-b1": `${FRAME_CONFIG.innerBorder2 + FRAME_CONFIG.innerGap + FRAME_CONFIG.innerBorder1}px`
+    "--spread-b1": `${FRAME_CONFIG.innerBorder2 + FRAME_CONFIG.innerGap + FRAME_CONFIG.innerBorder1}px`,
+    "--vintage-rule": `${FRAME_CONFIG.vintage.rule}px`,
+    "--vintage-band": `${FRAME_CONFIG.vintage.band}px`,
+    "--vintage-dark": `${FRAME_CONFIG.vintage.darkLength}px`,
+    "--vintage-period": `${FRAME_CONFIG.vintage.period}px`
   };
 
   return (
@@ -93,12 +109,15 @@ export function MapViewport({
               <div
                 style={{ position: "relative", width: "100%", height: "100%" }}
               >
-                <canvas
-                  ref={canvasRef}
-                  className={`${styles.canvas} ${hasMap ? "" : styles.canvasHidden}`}
-                />
+                <div ref={canvasSurfaceRef} className={styles.canvasSurface}>
+                  <canvas
+                    ref={canvasRef}
+                    className={`${styles.canvas} ${hasMap ? "" : styles.canvasHidden}`}
+                  />
+                </div>
                 {showFrame && hasMap && (
                   <CityLabel
+                    ref={cityLabelRef}
                     cityName={
                       queryCity?.display_name?.split(",")[0] || queryCity?.name
                     }
@@ -108,10 +127,10 @@ export function MapViewport({
                     bgColor={
                       layerColors["canvas"] ||
                       // TODO: replace `any` with proper types
-                      (MAP_PRESETS as any).canvas.color
+                      (THEMES[0] as any).colors.canvas
                     }
                     accentColor="#1a1a1a"
-                    fontColor="#1a1a1a"
+                    fontColor={cityLabelColor}
                     labelSettings={labelSettings}
                   />
                 )}

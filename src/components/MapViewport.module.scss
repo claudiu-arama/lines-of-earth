@@ -94,7 +94,6 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   box-shadow:
     0 28px 90px rgba(0, 0, 0, 0.55),
     0 8px 22px rgba(0, 0, 0, 0.35);
-  transform: perspective(1400px) rotateX(0.4deg);
   transform-origin: center bottom;
 
   @media (max-width: 700px) {
@@ -111,8 +110,7 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   --aspect: 1;
 }
 
-// ── Mat: the white space. Same for every style; thickness comes from
-//    --mat (FRAME_CONFIG.mat). Vintage tints it paper-toned. ──────────
+// ── Mat: the space around the inner trim. ────────────────────────────
 .mat {
   display: flex;
   flex: 1;
@@ -127,8 +125,8 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
 }
 
 .matVisible {
-  padding: 10px;
-  background: #ffffff;
+  padding: var(--mat);
+  background: var(--frame-paper);
 }
 
 // ── Double frame: the ring(s) that sit directly against the canvas ───
@@ -146,56 +144,102 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   box-shadow: none;
 }
 
+[data-frame-style="modern"] .doubleFrameVisible,
+[data-frame-style="classic"] .doubleFrameVisible {
+  position: relative;
+
+  // Overlap the inner shadow beneath the canvas so the white mat can't show
+  // through the antialiased edge of the frame.
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    background: var(--frame-rim-color);
+    pointer-events: none;
+  }
+}
+
 // Modern — a single slim line, then straight into the white space
 [data-frame-style="modern"] {
-  .matVisible {
-    padding: 15px;
-  }
-
   .doubleFrameVisible {
-    box-shadow: 0 0 0 var(--inner-b1, 6px) #1a1a1a;
+    --frame-rim-color: var(--frame-modern-ink);
+    box-shadow: 0 0 0 var(--inner-b1, 6px) var(--frame-rim-color);
   }
 }
 
-// Classic — a single fat line, then straight into the white space
-[data-frame-style="classic"] {
-  .matVisible {
-    padding: var(--mat);
-  }
-}
-.doubleFrameVisible {
-  box-shadow: 0 0 0 var(--outer-border, 8px) #111;
-}
-
-// Vintage — the old double-ruled chart border: slim sepia line, a hair
-// of paper showing through, then a fat sepia line — then the white space
+// Vintage — alternating chart marks between two black rules
 [data-frame-style="vintage"] {
-  .matVisible {
-    padding: var(--mat);
-  }
-
   .doubleFrameVisible {
+    position: relative;
+    box-shadow: none;
+
+    $band: var(--vintage-band);
+    $rule: var(--vintage-rule);
+    $ink: var(--frame-ink);
+    $paper: var(--frame-paper);
+    $horizontal: repeating-linear-gradient(
+      to right,
+      $ink 0 var(--vintage-dark),
+      $paper var(--vintage-dark) var(--vintage-period)
+    );
+    $vertical: repeating-linear-gradient(
+      to bottom,
+      $ink 0 var(--vintage-dark),
+      $paper var(--vintage-dark) var(--vintage-period)
+    );
+
+    &::before,
+    &::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      border: $rule solid $ink;
+    }
+
+    &::before {
+      inset: calc(-1 * ($rule + $band + $rule));
+      background:
+        $horizontal top / 100% $band no-repeat,
+        $horizontal bottom / 100% $band no-repeat,
+        $vertical left center / $band calc(100% - 2 * $band) no-repeat,
+        $vertical right center / $band calc(100% - 2 * $band) no-repeat;
+      background-clip: padding-box;
+    }
+
+    &::after {
+      inset: calc(-1 * $rule);
+    }
+  }
+}
+
+// Classic — two dark rules separated by a white band
+[data-frame-style="classic"] {
+  .doubleFrameVisible {
+    --frame-rim-color: var(--frame-ink);
     box-shadow:
-      0 0 0 var(--spread-b2, 3px) #111,
-      0 0 0 var(--spread-gap, 7px) #fff,
-      0 0 0 var(--spread-b1, 13px) #111;
+      0 0 0 var(--spread-b2, 3px) var(--frame-rim-color),
+      0 0 0 var(--spread-gap, 7px) var(--frame-paper),
+      0 0 0 var(--spread-b1, 13px) var(--frame-ink);
   }
 }
 
 [data-frame-style="minimal"] {
-  .matVisible {
-    padding: 8px;
-  }
   .doubleFrameVisible {
     box-shadow: none; // default: minimal has no ring at all
   }
 }
 
+.canvasSurface {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  overflow: clip;
+}
+
 .canvas {
-  flex: 1;
   display: block;
-  width: 100%;
-  height: 100%;
   cursor: grab;
   min-width: 0;
   min-height: 0;

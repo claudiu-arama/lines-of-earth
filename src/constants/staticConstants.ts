@@ -3,6 +3,8 @@ export const BLURRED_PLACEHOLDER =
 
 export const FRAME_ASPECT_RATIO = 70 / 50;
 
+export const PERCENT_45 = 45;
+
 export const MOBILE_MAX_WIDTH = 768;
 
 export const FETCH_TIMEOUT_MS = 95000;

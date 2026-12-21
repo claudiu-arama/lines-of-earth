@@ -4,19 +4,23 @@ import { arrayofAPIs as api } from "constants/apis";
 import { recursiveFetch } from "helpers/overpassService";
 import { getRoadsQuery } from "helpers/queryHelpers";
 
-import type { CityData } from "../../types/globals.types";
+import type {
+  CityData,
+  ResponseRoads,
+  ResponseRoadsData
+} from "../../types/globals.types";
 import type { QueryClient } from "@tanstack/react-query";
 
 // TODO: replace `any` with proper types
 export const useRoadsData = (
   queryCity: CityData | null,
-  responseRoads: (data: any) => Record<string, Path2D> | null,
+  responseRoads: (data: ResponseRoadsData) => ResponseRoads,
   options: any,
   setMirrorIndex: React.Dispatch<React.SetStateAction<number | null>>,
   fetchDurationRef: React.RefObject<number | null>,
   queryClient: QueryClient
 ) => {
-  return useQuery({
+  return useQuery<ResponseRoads>({
     queryKey: ["roads", queryCity?.areaId ?? null],
     queryFn: async ({ signal }) => {
       if (!queryCity) throw new Error("No city selected");

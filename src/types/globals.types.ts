@@ -1,3 +1,6 @@
+import type { LayerDef, LayerList } from "./label.types";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
+
 export interface CityData {
   display_name: string;
   type: string;
@@ -88,3 +91,43 @@ export interface CanvasCoords {
   y: number;
   scale: number;
 }
+
+export interface Themes {
+  id: string;
+  name: string;
+  colors: {
+    water: string;
+    landmarks: string;
+    express: string;
+    arterial: string;
+    local: string;
+    service: string;
+    nature: string;
+    pedestrian: string;
+    transportation: string;
+    miscellaneous: string;
+    canvas: string;
+  };
+}
+
+export type LayerGroup = { label: string; layers: LayerDef[] };
+
+export type LayerAccordionProps = {
+  label: string;
+  checked: boolean;
+  mixed: boolean;
+  color?: string;
+  swatchBackground?: string;
+  onVisibilityChange: (visible: boolean) => void;
+  onColorChange: (color: string) => void;
+  children: ReactNode;
+};
+
+export type LayerControlsProps = {
+  visibleLayers: LayerList;
+  layerColors: Record<string, string>;
+  setVisibleLayers: Dispatch<SetStateAction<LayerList>>;
+  setLayerColors: Dispatch<SetStateAction<Record<string, string>>>;
+  themeColors: Record<string, string>;
+  themeSwatchBackground: string;
+};

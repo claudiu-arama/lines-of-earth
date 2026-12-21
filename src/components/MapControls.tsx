@@ -1,25 +1,15 @@
-import { useState } from "react";
-
 import { CityHits } from "components/CityHits";
-import { ColorPicker } from "components/ColorPicker";
-import { MAP_PRESETS } from "constants/layerConfigs";
-import { exportToSVG } from "helpers/exportToSVG";
+import { LayerControls } from "components/LayerControls";
+import { STYLE_OPTIONS, THEMES } from "constants/layerConfigs";
 import { formatLatLon } from "helpers/mathHelpers";
 
 import style from "./MapControls.module.scss";
 
-// TODO: replace with real theme data (name + 4 palette colors) once
-// theme presets exist as a concept in the data layer.
-const THEME_OPTIONS = [
-  {
-    name: "Classic Editorial",
-    colors: ["#1f2a24", "#c9a15a", "#5b8a9a", "#a35b4a"]
-  },
-  { name: "Midnight", colors: ["#0f1420", "#3a4a5a", "#6a7a8a", "#1a1a1a"] },
-  { name: "Coastal", colors: ["#4a90a4", "#a4c9d4", "#e8dcc0", "#2a5a6a"] },
-  { name: "Forest", colors: ["#2f4a2a", "#5a7a4a", "#8a9a6a", "#1a2a1a"] },
-  { name: "Sunset", colors: ["#c9506a", "#e8a05a", "#f0d0a0", "#8a2a3a"] }
-];
+import type { LayerList } from "../types/label.types";
+import type { Dispatch, SetStateAction } from "react";
+
+const themeSwatchBackground = (theme: (typeof THEMES)[number]) =>
+  `conic-gradient(${Object.values(theme.colors).slice(0, 4).join(", ")})`;
 
 const LogoMark = () => (
   <svg className={style.logoMark} viewBox="0 0 24 24" fill="none">
@@ -34,18 +24,6 @@ const ResetGlyph = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
     <path
       d="M4 4v6h6M4.5 15a8 8 0 1 0 1.5-8.5L4 10"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-const ChevronDown = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-    <path
-      d="M6 9l6 6 6-6"
       stroke="currentColor"
       strokeWidth="2"
       strokeLinecap="round"
@@ -93,16 +71,17 @@ export function MapControls({
   setQueryCity, // used for clearing the map when clicking "Clear map" button
   setPathObjects, // used for clearing the map when clicking "Clear map" button
   setInputValue, // used for clearing the map when clicking "Clear map" button
-  canvasRef, // sent to exportToSVG function for exporting the map as SVG
-  transformRef, // sent to exportToSVG function for exporting the map as SVG
-  queryCity, // sent to exportToSVG function for exporting the map as SVG
+  queryCity,
   setLayerColors, // used for updating the color of each layer when changed in the ColorPicker component
   layerColors,
+  selectedTheme,
+  onThemeChange,
+  onResetLayers,
   labelSettings,
   updateLabelSettings,
   selectedStyle,
   setSelectedStyle,
-  STYLE_OPTIONS
+  onExport
 }: {
   pathObjects: any;
   processedData: any;
@@ -118,27 +97,28 @@ export function MapControls({
   handleCitySelect: any;
   renderDurationRef: any;
   fetchDurationRef: any;
-  visibleLayers: any;
-  setVisibleLayers: any;
+  visibleLayers: LayerList;
+  setVisibleLayers: Dispatch<SetStateAction<LayerList>>;
   showFrame: any;
-  setShowFrame: any;
+  setShowFrame: Dispatch<SetStateAction<boolean>>;
   frameOrientation: any;
   setFrameOrientation: any;
   setQueryCity: any;
   setPathObjects: any;
   setInputValue: any;
-  canvasRef: any;
-  transformRef: any;
   queryCity: any;
-  setLayerColors: any;
-  layerColors: any;
+  setLayerColors: Dispatch<SetStateAction<Record<string, string>>>;
+  layerColors: Record<string, string>;
+  selectedTheme: number;
+  onThemeChange: (index: number) => void;
+  onResetLayers: () => void;
   labelSettings: any;
   updateLabelSettings: any;
   selectedStyle: any;
   setSelectedStyle: any;
-  STYLE_OPTIONS: any;
+  onExport: () => void;
 }) {
-  const [selectedTheme, setSelectedTheme] = useState(0);
+  const theme = THEMES[selectedTheme];
 
   const handleChangeCity = () => {
     setQueryCity(null);
@@ -336,31 +316,45 @@ export function MapControls({
             <div className={style.section}>
               <div className={style.sectionHeaderRow}>
                 <span className={style.sectionLabel}>Theme</span>
-                <span className={style.themeName}>
-                  {MAP_PRESETS[selectedTheme].name}
-                </span>
               </div>
               <div className={style.themeSwatches}>
-                {MAP_PRESETS.map((theme, i) => (
+                {THEMES.map((theme, i) => (
                   <button
-                    key={theme.name}
-                    className={`${style.themeSwatch} ${
-                      selectedTheme === i ? style.selected : ""
-                    }`}
-                    onClick={() => setSelectedTheme(i)}
-                    aria-label={theme.name}
+                    type="button"
+                    key={theme.id}
+                    className={style.themeSwatch}
+                    onClick={() => onThemeChange(i)}
+                    aria-pressed={selectedTheme === i}
                   >
-                    <div
-                      className={style.themeSwatchInner}
-                      style={{
-                        background: `conic-gradient(${Object.values(
-                          theme.config
-                        )
-                          .slice(0, 4)
-                          .map((layer) => layer.color)
-                          .join(", ")})`
-                      }}
-                    />
+                    <span className={style.themeSwatchIcon}>
+                      <svg
+                        className={style.themeSwatchPreview}
+                        viewBox="0 0 64 64"
+                        aria-hidden="true"
+                        style={{ backgroundColor: theme.colors.canvas }}
+                        fill="none"
+                        strokeLinecap="round"
+                      >
+                        <path
+                          d="M32 0v64M0 32h64"
+                          stroke={theme.colors.local}
+                          strokeWidth="1.5"
+                        />
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r="22"
+                          stroke={theme.colors.arterial}
+                          strokeWidth="2.6"
+                        />
+                        <path
+                          d="M-5 53l74-41"
+                          stroke={theme.colors.express}
+                          strokeWidth="3.5"
+                        />
+                      </svg>
+                    </span>
+                    <span className={style.themeName}>{theme.name}</span>
                   </button>
                 ))}
               </div>
@@ -370,67 +364,23 @@ export function MapControls({
               <div className={style.sectionHeaderRow}>
                 <span className={style.sectionLabel}>Layers</span>
                 <button
+                  type="button"
                   className={style.resetIcon}
                   aria-label="Reset layers"
-                  onClick={() => {
-                    // TODO: wire to a real "reset to defaults" once default
-                    // visibleLayers/layerColors values are available here.
-                  }}
+                  onClick={onResetLayers}
                 >
                   <ResetGlyph />
                 </button>
               </div>
 
-              <div className={style.layerList}>
-                {Object.keys(visibleLayers).map((layer) => (
-                  <label key={layer} className={style.layerRow}>
-                    <input
-                      type="checkbox"
-                      checked={visibleLayers[layer]}
-                      onChange={() =>
-                        setVisibleLayers((prev: any) => ({
-                          ...prev,
-                          [layer]: !prev[layer]
-                        }))
-                      }
-                    />
-                    {layer !== "canvas" && (
-                      <div
-                        className={`${style.draftCheckbox} ${
-                          visibleLayers[layer] ? style.checked : ""
-                        }`}
-                      />
-                    )}
-                    <span className={style.layerName}>{layer}</span>
-
-                    {/* TODO: replace with real sub-layer detail count once
-                        road-detail levels exist as data, rather than a
-                        hardcoded display value. */}
-                    {layer === "roads" && (
-                      <>
-                        <span className={style.layerCount}>4/5</span>
-                        <button
-                          className={style.layerExpand}
-                          onClick={(e) => e.preventDefault()}
-                          aria-label="Expand road detail"
-                        >
-                          <ChevronDown />
-                        </button>
-                      </>
-                    )}
-
-                    <ColorPicker
-                      value={layerColors[layer]}
-                      onChange={(color: string) =>
-                        setLayerColors((prev: any) => ({
-                          ...prev,
-                          [layer]: color
-                        }))
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
+              <LayerControls
+                visibleLayers={visibleLayers}
+                setVisibleLayers={setVisibleLayers}
+                layerColors={layerColors}
+                setLayerColors={setLayerColors}
+                themeColors={theme.colors}
+                themeSwatchBackground={themeSwatchBackground(theme)}
+              />
             </div>
 
             <div className={style.frameControls}>
@@ -456,19 +406,9 @@ export function MapControls({
             </div>
 
             <button
+              type="button"
               className={style.buttonSecondary}
-              onClick={() =>
-                exportToSVG(
-                  processedData,
-                  canvasRef,
-                  showFrame,
-                  transformRef,
-                  visibleLayers,
-                  queryCity,
-                  frameOrientation,
-                  layerColors
-                )
-              }
+              onClick={onExport}
             >
               ↓ Download map
             </button>

@@ -1,7 +1,13 @@
+import { PERCENT_45 } from "constants/staticConstants";
+
 import styles from "./CityLabel.module.scss";
+
+import type { Ref } from "react";
+
 type StyleVariant = "fade" | "solid";
 
 interface CityLabelProps {
+  ref?: Ref<HTMLDivElement>;
   cityName?: string;
   country?: string;
   message?: string;
@@ -32,8 +38,7 @@ type CSSVariable = React.CSSProperties & {
 
 const STYLES: Record<StyleVariant, React.CSSProperties> = {
   fade: {
-    background:
-      "linear-gradient(to bottom, transparent 0%, var(--label-bg) 45%)"
+    background: `linear-gradient(to bottom, transparent 0%, var(--label-bg) ${PERCENT_45}%)`
   },
   solid: {
     background: "var(--label-bg)",
@@ -42,6 +47,7 @@ const STYLES: Record<StyleVariant, React.CSSProperties> = {
 };
 
 export const CityLabel = ({
+  ref,
   cityName,
   country = "United Kingdom",
   message = "",
@@ -53,6 +59,7 @@ export const CityLabel = ({
 }: CityLabelProps) => {
   return (
     <div
+      ref={ref}
       className={styles.cityLabel}
       style={
         {

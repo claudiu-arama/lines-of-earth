@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from "react";
 
 export const useClickOutside = (
-  ref: React.RefObject<HTMLDivElement> | null,
+  ref: React.RefObject<HTMLDivElement | null> | null,
   isOpen: boolean,
   callback: () => void
 ) => {
@@ -11,7 +11,7 @@ export const useClickOutside = (
         callback();
       }
     },
-    [callback]
+    [callback, ref]
   ) as EventListener;
   useEffect(() => {
     if (!isOpen) return;

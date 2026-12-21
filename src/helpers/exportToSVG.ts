@@ -1,243 +1,268 @@
-import {
-  FRAME_CONFIG,
-  LAYER_KEYS,
-  LAYER_MAPPING_SETS,
-  MAP_PRESETS
-} from "constants/layerConfigs";
-import { projectCoordinateToMeters } from "helpers/locationHelpers";
-import { simplifyPath } from "helpers/mathHelpers";
+import { FRAME_CONFIG, LAYERS } from "constants/layerConfigs";
+import { PERCENT_45 } from "constants/staticConstants";
 
-// TODO: replace `any` with proper types
-//TODO: refactor and use Context API to avoid prop drilling
+import { forEachMapPath } from "./mapGeometry";
 
-export const exportToSVG = (
-  processedData: any,
-  canvasRef: any,
-  showFrame: any,
-  transformRef: any,
-  visibleLayers: any,
-  queryCity: any,
-  frameOrientation: any,
-  layerColors: any
-) => {
-  if (!processedData || !processedData.roads.length) return;
+import type {
+  CanvasCoords,
+  CityData,
+  ResponseRoads,
+  Themes
+} from "../types/globals.types";
+import type { LayerList } from "../types/label.types";
+import type { FrameStyle } from "constants/layerConfigs";
 
-  const { roads, bounds } = processedData;
-  const centerLat = (bounds.minLat + bounds.maxLat) / 2;
-  const centerLon = (bounds.minLon + bounds.maxLon) / 2;
+type ExportOptions = {
+  data: ResponseRoads | null | undefined;
+  canvas: HTMLCanvasElement | null;
+  cityLabel: HTMLDivElement | null;
+  transform: CanvasCoords;
+  visibleLayers: LayerList;
+  city: CityData | null;
+  frameStyle?: FrameStyle;
+  frameOrientation: string;
+  layerColors: Record<string, string>;
+  themeColors: Themes["colors"];
+};
 
-  const PRINT_SCALE = 4;
-  const SVG_SIZE = 2000;
+const PRINT_SCALE = 4;
+const xml = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 
-  const MAT = FRAME_CONFIG.mat;
-  const INNER_B1 = FRAME_CONFIG.innerBorder1;
-  const INNER_GAP = FRAME_CONFIG.innerGap;
-  const INNER_B2 = FRAME_CONFIG.innerBorder2;
+const rect = (
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fill: string
+) =>
+  `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${xml(fill)}"/>`;
 
-  const canvas = canvasRef.current;
-  const canvasW = canvas?.clientWidth ?? SVG_SIZE;
-  const canvasH = canvas?.clientHeight ?? SVG_SIZE;
+function renderFrame(style: FrameStyle, width: number, height: number) {
+  const {
+    mat,
+    paper,
+    ink,
+    modernInk,
+    innerBorder1,
+    innerGap,
+    innerBorder2,
+    vintage
+  } = FRAME_CONFIG;
+  const padding = mat[style];
+  const expandedRect = (inset: number, color: string) =>
+    rect(-inset, -inset, width + inset * 2, height + inset * 2, color);
 
-  const totalChromePx = MAT + INNER_B1 + INNER_GAP + INNER_B2;
-
-  const exportW = showFrame
-    ? (canvasW + totalChromePx * 2) * PRINT_SCALE
-    : SVG_SIZE;
-  const exportH = showFrame
-    ? (canvasH + totalChromePx * 2) * PRINT_SCALE
-    : SVG_SIZE;
-
-  const canvasOffsetX = showFrame ? totalChromePx * PRINT_SCALE : 0;
-  const canvasOffsetY = showFrame ? totalChromePx * PRINT_SCALE : 0;
-  const canvasExportW = showFrame ? canvasW * PRINT_SCALE : SVG_SIZE;
-  const canvasExportH = showFrame ? canvasH * PRINT_SCALE : SVG_SIZE;
-
-  let projectPoint;
-
-  if (showFrame) {
-    const { scale, x, y } = transformRef.current;
-    // TODO: replace `any` with proper types
-    projectPoint = (lon: any, lat: any) => {
-      const [mx, my] = projectCoordinateToMeters(
-        lon,
-        lat,
-        centerLat,
-        centerLon,
-        5
-      );
-      return {
-        x: (mx * scale + x) * PRINT_SCALE + canvasOffsetX,
-        y: (my * scale + y) * PRINT_SCALE + canvasOffsetY
-      };
-    };
-  } else {
-    const maxSpanLong = bounds.maxLat - bounds.minLat;
-    const maxSpanLat = bounds.maxLon - bounds.minLon;
-    const MaxSpan = maxSpanLong > maxSpanLat ? maxSpanLong : maxSpanLat;
-    const scaleConstant = 0.0000018;
-    const scale = (SVG_SIZE / MaxSpan) * scaleConstant;
-
-    // TODO: replace `any` with proper types
-    projectPoint = (lon: any, lat: any) => {
-      const simplified = simplifyPath(
-        [projectCoordinateToMeters(lon, lat, centerLat, centerLon, 5)],
-        2.0
-      );
-      if (simplified.length === 0) return { x: 0, y: 0 };
-      const [px, py] = simplified[0];
-      return { x: px * scale + SVG_SIZE / 2, y: py * scale + SVG_SIZE / 2 };
-    };
+  let trim = "";
+  switch (style) {
+    case "modern":
+      trim = expandedRect(innerBorder1, modernInk);
+      break;
+    case "classic":
+      trim =
+        expandedRect(innerBorder1 + innerGap + innerBorder2, ink) +
+        expandedRect(innerGap + innerBorder2, paper) +
+        expandedRect(innerBorder2, ink);
+      break;
+    case "vintage": {
+      const { rule, band, darkLength, period } = vintage;
+      const inset = rule + band;
+      const lightLength = period - darkLength;
+      const strip = (
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        axis: string
+      ) =>
+        `<g transform="translate(${x} ${y})">${rect(0, 0, w, h, `url(#vintage-${axis})`)}</g>`;
+      trim =
+        `<defs>
+          <pattern id="vintage-horizontal" patternUnits="userSpaceOnUse" width="${period}" height="${band}">
+            ${rect(darkLength, 0, lightLength, band, paper)}
+          </pattern>
+          <pattern id="vintage-vertical" patternUnits="userSpaceOnUse" width="${band}" height="${period}">
+            ${rect(0, darkLength, band, lightLength, paper)}
+          </pattern>
+        </defs>` +
+        expandedRect(inset + rule, ink) +
+        strip(-inset, -inset, width + inset * 2, band, "horizontal") +
+        strip(-inset, height + rule, width + inset * 2, band, "horizontal") +
+        strip(-inset, -rule, band, height + rule * 2, "vertical") +
+        strip(width + rule, -rule, band, height + rule * 2, "vertical");
+      break;
+    }
   }
 
-  const layerBuckets = Object.fromEntries(LAYER_KEYS.map((k) => [k, ""]));
-  let waterFillPaths = "";
+  return `<g id="frame" data-style="${style}">${expandedRect(padding, paper)}${trim}</g>`;
+}
 
-  // TODO: replace `any` with proper types
-  roads.forEach((road: any) => {
-    if (!road.coordinates || road.coordinates.length < 2) return;
+function renderLabel(
+  label: HTMLDivElement,
+  canvasBounds: DOMRect,
+  canvasColor: string
+) {
+  const { left, top } = canvasBounds;
+  const bounds = label.getBoundingClientRect();
+  const background =
+    getComputedStyle(label).getPropertyValue("--label-bg").trim() ||
+    canvasColor;
+  const range = document.createRange();
+  const text = [...label.querySelectorAll("h1, p")].flatMap((field) => {
+    const node = field.firstChild;
+    if (!(node instanceof Text)) return [];
+    const css = getComputedStyle(field);
 
-    const type = road.type?.toLowerCase() || "";
-    let targetKey = "miscellaneous";
-
-    if (LAYER_MAPPING_SETS.water.has(type)) targetKey = "water";
-    else if (LAYER_MAPPING_SETS.express.has(type)) targetKey = "express";
-    else if (LAYER_MAPPING_SETS.landmarks.has(type)) targetKey = "landmarks";
-    else if (LAYER_MAPPING_SETS.arterial.has(type)) targetKey = "arterial";
-    else if (LAYER_MAPPING_SETS.local.has(type)) targetKey = "local";
-    else if (LAYER_MAPPING_SETS.service.has(type)) targetKey = "service";
-    else if (LAYER_MAPPING_SETS.pedestrian.has(type)) targetKey = "pedestrian";
-    else if (LAYER_MAPPING_SETS.nature.has(type)) targetKey = "nature";
-    else if (LAYER_MAPPING_SETS.transportation.has(type))
-      targetKey = "transportation";
-
-    if (!visibleLayers[targetKey]) return;
-
-    // TODO: replace `any` with proper types
-    const pathData = road.coordinates
-      .map((p: any, i: any) => {
-        const { x, y } = projectPoint(p[0], p[1]);
-        return `${i === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`;
-      })
-      .join(" ");
-
-    if (!pathData) return;
-
-    if (targetKey === "water" && road.isClosed) {
-      waterFillPaths += `<path d="${pathData} Z" />`;
+    // Keep the line breaks and alignment from the browser's label layout.
+    const lines = new Map<
+      number,
+      {
+        start: number;
+        end: number;
+        left: number;
+        right: number;
+        height: number;
+      }
+    >();
+    let offset = 0;
+    for (const character of node.data) {
+      const end = offset + character.length;
+      range.setStart(node, offset);
+      range.setEnd(node, end);
+      const box = range.getBoundingClientRect();
+      if (box.width > 0) {
+        const previous = lines.get(box.top);
+        if (previous) {
+          previous.end = end;
+          previous.left = Math.min(previous.left, box.left);
+          previous.right = Math.max(previous.right, box.right);
+        } else {
+          lines.set(box.top, {
+            start: offset,
+            end,
+            left: box.left,
+            right: box.right,
+            height: box.height
+          });
+        }
+      }
+      offset = end;
     }
 
-    layerBuckets[targetKey] += `<path d="${pathData}" />`;
+    return [...lines].map(([lineTop, line]) => {
+      const content = node.data
+        .slice(line.start, line.end)
+        .trim()
+        .replace(/[\t\n\r ]+/g, " ");
+      const value =
+        css.textTransform === "uppercase"
+          ? content.toLocaleUpperCase()
+          : content;
+      const x = (line.left + line.right) / 2 - left;
+      const y = lineTop + line.height / 2 - top;
+      return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central"
+        fill="${xml(css.color)}" opacity="${xml(css.opacity)}" font-family="${xml(css.fontFamily)}"
+        font-size="${xml(css.fontSize)}" font-weight="${xml(css.fontWeight)}"
+        letter-spacing="${xml(css.letterSpacing === "normal" ? "0" : css.letterSpacing)}">${xml(value)}</text>`;
+    });
   });
 
-  let svgString = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${exportW} ${exportH}">`;
+  return `<g id="city-label">
+    <defs>
+      <linearGradient id="label-fade" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="${xml(background)}" stop-opacity="0"/>
+        <stop offset="${PERCENT_45}%" stop-color="${xml(background)}"/>
+      </linearGradient>
+    </defs>
+    ${rect(bounds.left - left, bounds.top - top, bounds.width, bounds.height, "url(#label-fade)")}
+    ${text.join("")}
+  </g>`;
+}
 
-  svgString += `
-            <defs>
-                <clipPath id="canvasClip">
-                    <rect
-                        x="${canvasOffsetX}"
-                        y="${canvasOffsetY}"
-                        width="${canvasExportW}"
-                        height="${canvasExportH}"
-                    />
-                </clipPath>
-            </defs>
-        `;
+export function exportToSVG({
+  data,
+  canvas,
+  cityLabel,
+  transform,
+  visibleLayers,
+  city,
+  frameStyle,
+  frameOrientation,
+  layerColors,
+  themeColors
+}: ExportOptions) {
+  if (!data || !canvas) return;
 
-  if (showFrame) {
-    const s = PRINT_SCALE;
-    const mp = MAT * s;
-    const b2 = INNER_B2 * s;
-    const ig = INNER_GAP * s;
-    const b1 = INNER_B1 * s;
+  const canvasBounds = canvas.getBoundingClientRect();
+  const { width, height } = canvasBounds;
+  if (!width || !height) return;
 
-    svgString += `<rect x="0" y="0" width="${exportW}" height="${exportH}" fill="#fff"/>`;
+  const { scale, x, y } = transform;
+  const padding = frameStyle ? FRAME_CONFIG.mat[frameStyle] : 0;
+  const exportWidth = width + 2 * padding;
+  const exportHeight = height + 2 * padding;
+  const colorFor = (key: keyof typeof themeColors) =>
+    layerColors[key] || themeColors[key];
+  const activeLayers = LAYERS.filter(
+    ({ key, minScale }) => visibleLayers[key] && scale > minScale
+  );
+  const outlines = new Map(
+    activeLayers.map(({ key }) => [key, [] as string[]])
+  );
+  const waterFill: string[] = [];
 
-    const ib1x = mp;
-    const ib1y = mp;
-    const ib1w = exportW - mp * 2;
-    const ib1h = exportH - mp * 2;
-    svgString += `<rect x="${ib1x}" y="${ib1y}" width="${ib1w}" height="${ib1h}" fill="none" stroke="#fff" stroke-width="${b1 * 2}"/>`;
+  forEachMapPath(data, (layer, points, closed) => {
+    const paths = outlines.get(layer);
+    const fillWater = layer === "water" && visibleLayers.water && closed;
+    if (!paths && !fillWater) return;
 
-    svgString += `<rect
-                x="${canvasOffsetX - (b2 + ig + b1)}"
-                y="${canvasOffsetY - (b2 + ig + b1)}"
-                width="${canvasExportW + (b2 + ig + b1) * 2}"
-                height="${canvasExportH + (b2 + ig + b1) * 2}"
-                fill="none" stroke="#111111" stroke-width="${b1}"
-            />`;
-
-    svgString += `<rect
-                x="${canvasOffsetX - (b2 + ig)}"
-                y="${canvasOffsetY - (b2 + ig)}"
-                width="${canvasExportW + (b2 + ig) * 2}"
-                height="${canvasExportH + (b2 + ig) * 2}"
-                fill="#ffffff"
-            />`;
-
-    svgString += `<rect
-                x="${canvasOffsetX - b2}"
-                y="${canvasOffsetY - b2}"
-                width="${canvasExportW + b2 * 2}"
-                height="${canvasExportH + b2 * 2}"
-                fill="none" stroke="#111111" stroke-width="${b2}"
-            />`;
-
-    svgString += `<rect
-                x="${canvasOffsetX}" y="${canvasOffsetY}"
-                width="${canvasExportW}" height="${canvasExportH}"
-                fill="${layerColors["canvas"]}"
-            />`;
-  } else {
-    svgString += `<rect width="${exportW}" height="${exportH}" fill="${layerColors["canvas"]}"/>`;
-  }
-
-  if (waterFillPaths && visibleLayers.water) {
-    // TODO: replace `any` with proper types
-    const waterColor = layerColors["water"] || (MAP_PRESETS as any).water.color;
-    svgString += `<g
-                id="layer-water-fill"
-                clip-path="url(#canvasClip)"
-                fill="${waterColor}"
-                fill-opacity="0.6"
-                stroke="none"
-            >`;
-    svgString += waterFillPaths;
-    svgString += `</g>`;
-  }
-
-  LAYER_KEYS.forEach((key) => {
-    if (!layerBuckets[key]) return;
-    // TODO: replace `any` with proper types
-    const color =
-      layerColors[key] || (MAP_PRESETS as any)[key]?.color || "#3d3d3d";
-    const strokeWidth =
-      ((MAP_PRESETS as any)[key]?.weight || 0.5) * PRINT_SCALE;
-
-    svgString += `<g
-                id="layer-${key}"
-                clip-path="url(#canvasClip)"
-                fill="none"
-                stroke="${color}"
-                stroke-width="${strokeWidth}"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-            >`;
-    svgString += layerBuckets[key];
-    svgString += `</g>`;
+    const path =
+      points
+        .map(
+          ([px, py], index) =>
+            `${index === 0 ? "M" : "L"}${(px * scale + x).toFixed(2)},${(py * scale + y).toFixed(2)}`
+        )
+        .join("") + (closed ? "Z" : "");
+    paths?.push(path);
+    if (fillWater) waterFill.push(path);
   });
 
-  svgString += `</svg>`;
+  const water = waterFill.length
+    ? `<path id="layer-water-fill" fill="${xml(colorFor("water"))}" d="${waterFill.join("")}"/>`
+    : "";
+  const layers = activeLayers.map(({ key, weight }) => {
+    const paths = outlines.get(key);
+    if (!paths?.length) return "";
+    return `<path id="layer-${key}" fill="none" stroke="${xml(colorFor(key))}"
+      stroke-width="${Math.max(weight, 0.25 * scale)}" stroke-linecap="round"
+      stroke-linejoin="round" d="${paths.join("")}"/>`;
+  });
 
-  const cityName = queryCity.display_name.split(",")[0].toLowerCase();
-  const suffix = showFrame ? `-framed-${frameOrientation}` : "";
-  const blob = new Blob([svgString], { type: "image/svg+xml" });
-  const url = URL.createObjectURL(blob);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg"
+    viewBox="${-padding} ${-padding} ${exportWidth} ${exportHeight}"
+    width="${Math.round(exportWidth * PRINT_SCALE)}" height="${Math.round(exportHeight * PRINT_SCALE)}">
+    <defs><clipPath id="canvas-clip">${rect(0, 0, width, height, "#fff")}</clipPath></defs>
+    ${frameStyle ? renderFrame(frameStyle, width, height) : ""}
+    <g id="map" clip-path="url(#canvas-clip)">
+      ${rect(0, 0, width, height, colorFor("canvas"))}
+      ${water}
+      ${layers.join("")}
+      ${frameStyle && cityLabel ? renderLabel(cityLabel, canvasBounds, colorFor("canvas")) : ""}
+    </g>
+  </svg>`;
+
+  const name = city?.display_name?.split(",")[0] || city?.name || "map";
+  const suffix = frameStyle ? `-framed-${frameOrientation}` : "";
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `city-frame-${cityName}${suffix}.svg`;
+  link.download = `city-frame-${name.toLowerCase().replace(/[<>:"/\\|?*]/g, "-")}${suffix}.svg`;
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-};
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}

@@ -10,10 +10,24 @@ $ink: #1a1a1e;
   width: 18px;
   height: 18px;
   border: 1px solid $ink;
-  border-radius: 0;
+  border-radius: 20%;
+  background: red;
   cursor: pointer;
   padding: 0;
   display: block;
+
+  &[data-mixed-colors] {
+    border-radius: 20%;
+    background: conic-gradient(
+      #ef4444 0deg 51.43deg,
+      #f97316 51.43deg 102.86deg,
+      #facc15 102.86deg 154.29deg,
+      #22c55e 154.29deg 205.71deg,
+      #3b82f6 205.71deg 257.14deg,
+      #4f46e5 257.14deg 308.57deg,
+      #a855f7 308.57deg 360deg
+    );
+  }
 }
 
 .popover {

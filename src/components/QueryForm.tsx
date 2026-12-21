@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import fallbackImg from "assets/fallback.png";
 import placeholderImg from "assets/placeholder.webp";
 import { MapViewport } from "components/MapViewport";
 import { arrayofAPIs as api } from "constants/apis";
-import { MAP_PRESETS, STYLE_OPTIONS } from "constants/layerConfigs";
+import { LAYERS, STYLE_OPTIONS, THEMES } from "constants/layerConfigs";
 import { BLURRED_PLACEHOLDER } from "constants/staticConstants";
+import { exportToSVG } from "helpers/exportToSVG";
 import { responseRoads } from "helpers/formatCityHelper";
 import { formatLatLon } from "helpers/mathHelpers";
 import { fetchCitySuggestions } from "helpers/nominatimService";
@@ -15,19 +16,26 @@ import { usePrecalculatePaths } from "hooks/data/usePrecalculatePaths";
 import { useRoadsData } from "hooks/data/useRoadsData";
 import { useBackgroundImage } from "hooks/ui/useBackgroundImage";
 import { useCameraControls } from "hooks/ui/useCameraControls";
-import { useCanvasResizer } from "hooks/ui/useCanvasResizer";
-import { useCenterCanvas } from "hooks/ui/useCenterCanvas";
 import { useDrawLogic } from "hooks/ui/useDrawLogic";
 
 import { MapControls } from "./MapControls";
 
 import style from "./App.module.scss";
 
-import type { CanvasCoords, CityData, DrawScene } from "../types/globals.types";
-import type { LabelSettings, LayerList } from "../types/label.types";
+import type { CanvasCoords, CityData } from "../types/globals.types";
+import type { LabelSettings, LayerDef, LayerList } from "../types/label.types";
 import type { QueryClient } from "@tanstack/react-query";
+import type { FrameStyle } from "constants/layerConfigs";
 
-const DEFAULT_LAYER = 0;
+const createDefaultLayerVisibility = (): LayerList => ({
+  ...Object.fromEntries(
+    LAYERS.map(({ key, defaultVisible }: LayerDef) => [
+      key,
+      defaultVisible ?? true
+    ])
+  ),
+  canvas: true
+});
 
 export default function App() {
   // -- UI State --
@@ -46,7 +54,9 @@ export default function App() {
       text: "51.5072° N, 0.1276° W"
     }
   });
-  const [selectedStyle, setSelectedStyle] = useState<string>(STYLE_OPTIONS[0]);
+  const [selectedStyle, setSelectedStyle] = useState<FrameStyle>(
+    STYLE_OPTIONS[0]
+  );
 
   // Dev note -> test if this is needed/enhancement or relic
   // cityHit: "",
@@ -54,27 +64,16 @@ export default function App() {
   const [queryCity, setQueryCity] = useState<CityData | null>(null);
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
   const [bgImageLoaded, setBgImageLoaded] = useState<boolean>(false);
-  const [bgImageError, setBgImageError] = useState<boolean>(false);
+  const [bgImageError] = useState<boolean>(false);
   const [showFrame, setShowFrame] = useState<boolean>(true);
   const [frameOrientation, setFrameOrientation] = useState<string>("portrait");
-  // const [layerScheme, setLayerScheme] = useState(MAP_PRESETS[DEFAULT_LAYER]);
   // -- Data State --
   const [pathObjects, setPathObjects] = useState<Record<string, Path2D> | null>(
     null
   ); // The cached Path2D objects
-  const [visibleLayers, setVisibleLayers] = useState<LayerList>({
-    express: true,
-    arterial: true,
-    local: true,
-    service: true,
-    pedestrian: true,
-    nature: true,
-    transportation: true,
-    miscellaneous: true,
-    landmarks: true,
-    water: false,
-    canvas: true
-  });
+  const [visibleLayers, setVisibleLayers] = useState(
+    createDefaultLayerVisibility
+  );
   // -- Performance Data --
   const fetchDurationRef = useRef<number | null>(null);
   const renderDurationRef = useRef<number | null>(null);
@@ -86,25 +85,32 @@ export default function App() {
     scale: 1
   });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const cityLabelRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapViewportRef = useRef<HTMLDivElement | null>(null);
   const bgImageRef = useRef<HTMLImageElement | null>(null);
   const queryClient = useQueryClient();
-  const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
-  const [layerColors, setLayerColors] = useState(
-    Object.fromEntries(
-      Object.entries(MAP_PRESETS[0].config).map(([key, cfg]) => [
-        key,
-        cfg.color
-      ])
-    )
+  const [selectedTheme, setSelectedTheme] = useState(0);
+  const [layerColors, setLayerColors] = useState<Record<string, string>>(
+    () => ({ ...THEMES[0].colors })
   );
+
+  const applyTheme = (index: number) => {
+    setSelectedTheme(index);
+    setLayerColors({ ...THEMES[index].colors });
+  };
+
+  const resetLayers = () => {
+    setVisibleLayers(createDefaultLayerVisibility());
+    applyTheme(selectedTheme);
+  };
 
   // MARK: Helper for Labels
 
   const updateLabelSettings = (
-    field: string,
-    patch: { enabled: boolean; text: string }
+    field: keyof LabelSettings,
+    patch: { enabled?: boolean; text?: string }
   ) => {
     setLabelSettings((prev) => ({
       ...prev,
@@ -135,7 +141,7 @@ export default function App() {
     error: isRoadErrorInfo
   } = useRoadsData(
     queryCity as CityData,
-    responseRoads as any,
+    responseRoads,
     {
       enabled: !!queryCity,
       staleTime: 1000 * 60 * 3,
@@ -148,38 +154,31 @@ export default function App() {
 
   // MARK: Draw/Render Logic
   const drawScene = useDrawLogic(
-    canvasRef as React.RefObject<HTMLCanvasElement>,
+    canvasRef,
+    canvasSurfaceRef,
     pathObjects as Record<string, Path2D> | null,
     transformRef as React.RefObject<CanvasCoords>,
     visibleLayers as Record<string, boolean>,
-    layerColors as Record<string, string>
+    layerColors,
+    THEMES[selectedTheme]
   );
 
-  //MARK: keep map center
-  useCenterCanvas(
-    canvasRef as React.RefObject<HTMLCanvasElement>,
-    lastSizeRef as React.RefObject<{ w: number; h: number }>,
-    transformRef as React.RefObject<CanvasCoords>,
-    drawScene,
-    showFrame,
-    frameOrientation
-  );
+  const { redrawOnResize } = drawScene;
+  useLayoutEffect(() => {
+    redrawOnResize();
+  }, [showFrame, frameOrientation, selectedStyle, redrawOnResize]);
 
   //MARK: precalculated paths
   usePrecalculatePaths(
-    processedData,
+    processedData ?? null,
     containerRef as React.RefObject<HTMLDivElement>,
     setPathObjects,
     transformRef as React.RefObject<CanvasCoords>,
-    drawScene as DrawScene,
     renderDurationRef as React.RefObject<number | null>
   );
 
   // MARK: Camera Control
   useCameraControls(canvasRef, transformRef, drawScene);
-
-  // MARK: responsive canvas resizer
-  useCanvasResizer(canvasRef, drawScene);
 
   const handleCitySelect = (city: CityData) => {
     setPathObjects(null);
@@ -206,18 +205,27 @@ export default function App() {
   }, [inputValue]);
 
   //MARK: get city suggestions
-  const {
-    data: cityData,
-    isError: isCityError,
-    isFetching: isCityFetching,
-    error
-  } = useQuery({
+  const { data: cityData, isFetching: isCityFetching } = useQuery({
     queryKey: ["cityQuery", inputQuery],
     queryFn: () => fetchCitySuggestions(inputQuery as string),
     enabled: (inputQuery as string).length > 2,
     retry: false,
     staleTime: 1000 * 60 * 5
   });
+
+  const handleExport = () =>
+    exportToSVG({
+      data: processedData,
+      canvas: canvasRef.current,
+      cityLabel: cityLabelRef.current,
+      transform: transformRef.current,
+      visibleLayers,
+      city: queryCity,
+      frameStyle: showFrame ? selectedStyle : undefined,
+      frameOrientation,
+      layerColors,
+      themeColors: THEMES[selectedTheme].colors
+    });
 
   return (
     <div className={style.pageContainer} ref={containerRef}>
@@ -229,9 +237,7 @@ export default function App() {
           processedData={processedData}
           renderDurationRef={renderDurationRef}
           fetchDurationRef={fetchDurationRef}
-          canvasRef={canvasRef}
           showFrame={showFrame}
-          transformRef={transformRef}
           visibleLayers={visibleLayers}
           queryCity={queryCity}
           handleCitySelect={handleCitySelect}
@@ -251,16 +257,21 @@ export default function App() {
           setShowFrame={setShowFrame}
           setLayerColors={setLayerColors}
           layerColors={layerColors}
+          selectedTheme={selectedTheme}
+          onThemeChange={applyTheme}
+          onResetLayers={resetLayers}
           labelSettings={labelSettings}
           updateLabelSettings={updateLabelSettings}
           selectedStyle={selectedStyle}
           setSelectedStyle={setSelectedStyle}
-          STYLE_OPTIONS={STYLE_OPTIONS}
+          onExport={handleExport}
         />
       </div>
 
       <MapViewport
         canvasRef={canvasRef}
+        canvasSurfaceRef={canvasSurfaceRef}
+        cityLabelRef={cityLabelRef}
         mapViewportRef={mapViewportRef}
         isRoadFetching={isRoadFetching}
         isRoadsSuccess={isRoadsSuccess}
@@ -282,6 +293,7 @@ export default function App() {
         blurredPlaceholder={BLURRED_PLACEHOLDER}
         layerColors={layerColors}
         labelSettings={labelSettings}
+        cityLabelColor={THEMES[selectedTheme].colors.express}
         frameStyle={selectedStyle}
       />
     </div>
