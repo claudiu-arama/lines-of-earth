@@ -387,9 +387,14 @@ $field-bg: #f6f4ee;
     background: $field-bg;
   }
 
-  &.selected {
+  &[aria-pressed="true"] {
     background: #fff;
     border-color: $text-dark;
+  }
+
+  &:focus-visible {
+    outline: 1px solid $text-dark;
+    outline-offset: 2px;
   }
 }
 
@@ -400,12 +405,12 @@ $field-bg: #f6f4ee;
   box-sizing: border-box;
   position: relative;
 
-  .selected & {
+  .styleOption[aria-pressed="true"] & {
     border-color: $text-dark;
   }
 }
 
-.styleIconClassic {
+.styleIcon[data-style="classic"] {
   &::after {
     content: "";
     position: absolute;
@@ -414,12 +419,12 @@ $field-bg: #f6f4ee;
   }
 }
 
-.styleIconVintage {
+.styleIcon[data-style="vintage"] {
   border-radius: 3px;
   border-style: dashed;
 }
 
-.styleIconMinimal {
+.styleIcon[data-style="minimal"] {
   border: none;
   display: flex;
   align-items: center;
@@ -431,7 +436,7 @@ $field-bg: #f6f4ee;
     height: 1.5px;
     background: $text-muted;
 
-    .selected & {
+    .styleOption[aria-pressed="true"] & {
       background: $text-dark;
     }
   }
@@ -441,7 +446,7 @@ $field-bg: #f6f4ee;
   font-size: 10px;
   color: $text-muted;
 
-  .selected & {
+  .styleOption[aria-pressed="true"] & {
     color: $text-dark;
     font-weight: 600;
   }

@@ -1,11 +1,14 @@
 import { CityHits } from "components/CityHits";
 import { LayerControls } from "components/LayerControls";
-import { STYLE_OPTIONS, THEMES } from "constants/layerConfigs";
+import { THEMES } from "constants/layerConfigs";
 import { formatLatLon } from "helpers/mathHelpers";
+
+import { FrameStylePicker, ThemePicker } from "./MapOptionPicker";
 
 import style from "./MapControls.module.scss";
 
 import type { LayerList } from "../types/label.types";
+import type { FrameStyle } from "constants/layerConfigs";
 import type { Dispatch, SetStateAction } from "react";
 
 const themeSwatchBackground = (theme: (typeof THEMES)[number]) =>
@@ -114,8 +117,8 @@ export function MapControls({
   onResetLayers: () => void;
   labelSettings: any;
   updateLabelSettings: any;
-  selectedStyle: any;
-  setSelectedStyle: any;
+  selectedStyle: FrameStyle;
+  setSelectedStyle: (value: FrameStyle) => void;
   onExport: () => void;
 }) {
   const theme = THEMES[selectedTheme];
@@ -287,78 +290,11 @@ export function MapControls({
               />
             </div>
 
-            <div className={style.section}>
-              <span className={style.sectionLabel}>Style</span>
-              <div className={style.styleGrid}>
-                {STYLE_OPTIONS.map((option) => (
-                  <button
-                    key={option}
-                    className={`${style.styleOption} ${
-                      selectedStyle === option ? style.selected : ""
-                    }`}
-                    onClick={() => setSelectedStyle(option)}
-                  >
-                    <div
-                      className={`${style.styleIcon} ${
-                        option === "classic" ? style.styleIconClassic : ""
-                      } ${option === "vintage" ? style.styleIconVintage : ""} ${
-                        option === "minimal" ? style.styleIconMinimal : ""
-                      }`}
-                    />
-                    <span className={style.styleName}>
-                      {option.charAt(0).toUpperCase() + option.slice(1)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={style.section}>
-              <div className={style.sectionHeaderRow}>
-                <span className={style.sectionLabel}>Theme</span>
-              </div>
-              <div className={style.themeSwatches}>
-                {THEMES.map((theme, i) => (
-                  <button
-                    type="button"
-                    key={theme.id}
-                    className={style.themeSwatch}
-                    onClick={() => onThemeChange(i)}
-                    aria-pressed={selectedTheme === i}
-                  >
-                    <span className={style.themeSwatchIcon}>
-                      <svg
-                        className={style.themeSwatchPreview}
-                        viewBox="0 0 64 64"
-                        aria-hidden="true"
-                        style={{ backgroundColor: theme.colors.canvas }}
-                        fill="none"
-                        strokeLinecap="round"
-                      >
-                        <path
-                          d="M32 0v64M0 32h64"
-                          stroke={theme.colors.local}
-                          strokeWidth="1.5"
-                        />
-                        <circle
-                          cx="32"
-                          cy="32"
-                          r="22"
-                          stroke={theme.colors.arterial}
-                          strokeWidth="2.6"
-                        />
-                        <path
-                          d="M-5 53l74-41"
-                          stroke={theme.colors.express}
-                          strokeWidth="3.5"
-                        />
-                      </svg>
-                    </span>
-                    <span className={style.themeName}>{theme.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <FrameStylePicker
+              selected={selectedStyle}
+              onChange={setSelectedStyle}
+            />
+            <ThemePicker selected={selectedTheme} onChange={onThemeChange} />
 
             <div className={style.section}>
               <div className={style.sectionHeaderRow}>
