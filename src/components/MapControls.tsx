@@ -1,15 +1,21 @@
 import { CityHits } from "components/CityHits";
 import { LayerControls } from "components/LayerControls";
 import { THEMES } from "constants/layerConfigs";
+import { MIN_MAP_ZOOM_MULTIPLIER } from "constants/staticConstants";
 import { formatLatLon } from "helpers/mathHelpers";
 
-import { FrameStylePicker, ThemePicker } from "./MapOptionPicker";
+import {
+  CityLabelStylePicker,
+  FrameStylePicker,
+  ThemePicker
+} from "./MapOptionPicker";
+import { ZoomSlider } from "./ZoomSlider";
 
 import style from "./MapControls.module.scss";
 
-import type { LayerList } from "../types/label.types";
-import type { FrameStyle } from "constants/layerConfigs";
-import type { Dispatch, SetStateAction } from "react";
+import type { LabelSettings, LayerList } from "../types/label.types";
+import type { CityLabelStyle, FrameStyle } from "constants/layerConfigs";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 
 const themeSwatchBackground = (theme: (typeof THEMES)[number]) =>
   `conic-gradient(${Object.values(theme.colors).slice(0, 4).join(", ")})`;
@@ -71,20 +77,24 @@ export function MapControls({
   setShowFrame,
   frameOrientation,
   setFrameOrientation,
-  setQueryCity, // used for clearing the map when clicking "Clear map" button
-  setPathObjects, // used for clearing the map when clicking "Clear map" button
-  setInputValue, // used for clearing the map when clicking "Clear map" button
+  onChangeCity,
+  citySearchError,
   queryCity,
   setLayerColors, // used for updating the color of each layer when changed in the ColorPicker component
   layerColors,
   selectedTheme,
   onThemeChange,
+  zoom,
+  onZoomChange,
+  locationPinControls,
   onResetLayers,
   labelSettings,
+  cityLabelStyle,
+  onCityLabelStyleChange,
   updateLabelSettings,
   selectedStyle,
   setSelectedStyle,
-  onExport
+  onPreview
 }: {
   pathObjects: any;
   processedData: any;
@@ -106,28 +116,26 @@ export function MapControls({
   setShowFrame: Dispatch<SetStateAction<boolean>>;
   frameOrientation: any;
   setFrameOrientation: any;
-  setQueryCity: any;
-  setPathObjects: any;
-  setInputValue: any;
+  onChangeCity: () => void;
+  citySearchError: Error | null;
   queryCity: any;
   setLayerColors: Dispatch<SetStateAction<Record<string, string>>>;
   layerColors: Record<string, string>;
   selectedTheme: number;
   onThemeChange: (index: number) => void;
+  zoom: number;
+  onZoomChange: (zoom: number) => void;
+  locationPinControls: ReactNode;
   onResetLayers: () => void;
-  labelSettings: any;
+  labelSettings: LabelSettings;
+  cityLabelStyle: CityLabelStyle;
+  onCityLabelStyleChange: (style: CityLabelStyle) => void;
   updateLabelSettings: any;
   selectedStyle: FrameStyle;
   setSelectedStyle: (value: FrameStyle) => void;
-  onExport: () => void;
+  onPreview: () => void;
 }) {
   const theme = THEMES[selectedTheme];
-
-  const handleChangeCity = () => {
-    setQueryCity(null);
-    setPathObjects(null);
-    setInputValue("");
-  };
 
   return isCollapsed ? (
     <button
@@ -155,7 +163,7 @@ export function MapControls({
           <>
             <form
               className={style.searchForm}
-              onSubmit={(e) => e.preventDefault()}
+              onSubmit={(event) => event.preventDefault()}
             >
               <div className={style.searchWrapper}>
                 <input
@@ -172,6 +180,12 @@ export function MapControls({
                 )}
               </div>
             </form>
+
+            {citySearchError && (
+              <div className={style.errorMessage} role="alert">
+                {citySearchError.message}
+              </div>
+            )}
 
             {isRoadError && (
               <div className={style.errorMessage}>
@@ -195,7 +209,7 @@ export function MapControls({
             <div className={style.section}>
               <div className={style.sectionHeaderRow}>
                 <span className={style.sectionLabel}>City</span>
-                <button className={style.linkButton} onClick={handleChangeCity}>
+                <button className={style.linkButton} onClick={onChangeCity}>
                   <ResetGlyph /> Change
                 </button>
               </div>
@@ -205,6 +219,12 @@ export function MapControls({
                 </span>
               </div>
             </div>
+
+            <CityLabelStylePicker
+              selected={cityLabelStyle}
+              onChange={onCityLabelStyleChange}
+              disabled={!showFrame}
+            />
 
             <div className={style.toggleRow}>
               <span className={style.toggleRowLabel}>Show country name</span>
@@ -295,6 +315,12 @@ export function MapControls({
               onChange={setSelectedStyle}
             />
             <ThemePicker selected={selectedTheme} onChange={onThemeChange} />
+            <ZoomSlider
+              zoom={zoom}
+              minZoom={MIN_MAP_ZOOM_MULTIPLIER}
+              onChange={onZoomChange}
+            />
+            {locationPinControls}
 
             <div className={style.section}>
               <div className={style.sectionHeaderRow}>
@@ -344,9 +370,10 @@ export function MapControls({
             <button
               type="button"
               className={style.buttonSecondary}
-              onClick={onExport}
+              onClick={onPreview}
+              aria-haspopup="dialog"
             >
-              ↓ Download map
+              Preview map
             </button>
 
             <hr className={style.statsDivider} />
@@ -360,14 +387,16 @@ export function MapControls({
               </div>
               {renderDurationRef.current !== null && (
                 <div className={style.statRow}>
-                  <span className={style.statLabel}>Render time</span>
+                  <span className={style.statLabel}>Time to draw roads</span>
                   <span className={style.statValue}>
                     {renderDurationRef.current} ms
                   </span>
                 </div>
               )}
               <div className={style.statRow}>
-                <span className={style.statLabel}>Network</span>
+                <span className={style.statLabel}>
+                  Time before response received
+                </span>
                 <span className={style.statValue}>
                   {fetchDurationRef.current} ms
                 </span>
@@ -376,15 +405,14 @@ export function MapControls({
           </>
         )}
       </div>
-
-      {pathObjects && (
-        <div className={style.footer}>
-          <button className={style.addToCart} onClick={() => {}}>
-            <span>Add to cart</span>
-            <span className={style.cartPrice}>— from €39</span>
-          </button>
-        </div>
-      )}
+      <a
+        className={style.attribution}
+        href="https://www.openstreetmap.org/copyright"
+        target="_blank"
+        rel="noreferrer"
+      >
+        Map data © OpenStreetMap contributors
+      </a>
     </div>
   );
 }

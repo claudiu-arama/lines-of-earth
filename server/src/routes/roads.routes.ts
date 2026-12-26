@@ -18,7 +18,7 @@ router.get("/", async (req, res) => {
 
   const osmId = Number(osm_id);
 
-  if (!isNonEmptyString(osm_id) || !Number.isInteger(osmId)) {
+  if (!isNonEmptyString(osm_id) || !Number.isSafeInteger(osmId) || osmId <= 0) {
     throw new AppError({
       statusCode: 400,
       errorCode: "INVALID_QUERY_PARAMETER",
@@ -35,11 +35,10 @@ router.get("/", async (req, res) => {
     });
   }
 
-  // A node has no derivable Overpass area, so a bounding box is required as
-  // a fallback. Way/relation results can derive an area from osm_id alone.
+  // Node results require bounds. Ways and relations can use them as a fallback.
   let boundingbox: [string, string, string, string] | undefined;
 
-  if (osm_type === "node") {
+  if (osm_type === "node" || bounding_box !== undefined) {
     if (!isNonEmptyString(bounding_box)) {
       throw new AppError({
         statusCode: 400,
@@ -50,16 +49,25 @@ router.get("/", async (req, res) => {
     }
 
     const boundingBoxParts = bounding_box.split(",").map((part) => part.trim());
+    const [south, north, west, east] = boundingBoxParts.map(Number);
 
     if (
       boundingBoxParts.length !== 4 ||
-      boundingBoxParts.some((part) => part === "")
+      boundingBoxParts.some(
+        (part) => part === "" || !Number.isFinite(Number(part))
+      ) ||
+      south < -90 ||
+      north > 90 ||
+      south >= north ||
+      west < -180 ||
+      east > 180 ||
+      west >= east
     ) {
       throw new AppError({
         statusCode: 400,
         errorCode: "INVALID_QUERY_PARAMETER",
         message:
-          "Query parameter 'bounding_box' must contain exactly 4 comma-separated values."
+          "Query parameter 'bounding_box' must contain valid south,north,west,east coordinates."
       });
     }
 
@@ -72,8 +80,16 @@ router.get("/", async (req, res) => {
     boundingbox
   };
 
-  const data = await fetchRoadsData(target);
-  res.json(data);
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  try {
+    const data = await fetchRoadsData(target, controller.signal);
+    if (!controller.signal.aborted) res.json(data);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  }
 });
 
 export default router;

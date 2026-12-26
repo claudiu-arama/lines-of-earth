@@ -11,40 +11,77 @@ import { OVERPASS_CONFIG, OVERPASS_INSTANCES } from "./config.ts";
 import { getRankedInstanceIds } from "./priority.ts";
 
 import type { OverpassInstance } from "./types.ts";
+import type {
+  OverpassResponse,
+  RoadsQueryTarget
+} from "../../types/roads.types.ts";
+
+function coversCity(
+  { coverage }: OverpassInstance,
+  boundingbox: RoadsQueryTarget["boundingbox"]
+) {
+  if (!coverage) return true;
+  if (!boundingbox) return false;
+  const [south, north, west, east] = boundingbox.map(Number);
+  return (
+    south >= coverage.south &&
+    north <= coverage.north &&
+    west >= coverage.west &&
+    east <= coverage.east
+  );
+}
 
 /**
  * Queries the Overpass API with the specified query.
  * @param query
  * @returns
  */
-export async function queryOverpass(query: string): Promise<unknown> {
-  const knownIds = new Set(OVERPASS_INSTANCES.map((instance) => instance.id));
-
+export async function queryOverpass(
+  query: string,
+  signal: AbortSignal,
+  boundingbox?: RoadsQueryTarget["boundingbox"]
+): Promise<OverpassResponse> {
+  const eligible = OVERPASS_INSTANCES.filter((instance) =>
+    coversCity(instance, boundingbox)
+  );
   const instanceById = new Map(
-    OVERPASS_INSTANCES.map((instance) => [instance.id, instance])
+    eligible.map((instance) => [instance.id, instance])
   );
 
   const rankedIds = (await getRankedInstanceIds()).filter((id) =>
-    knownIds.has(id)
+    instanceById.has(id)
   );
 
-  const missingIds = [...knownIds].filter((id) => !rankedIds.includes(id));
-  const orderedIds = [...rankedIds, ...missingIds];
+  const missingIds = [...instanceById.keys()].filter(
+    (id) => !rankedIds.includes(id)
+  );
+  const regionalIds = new Set(
+    eligible.filter((instance) => instance.coverage).map(({ id }) => id)
+  );
+  const orderedIds = [...rankedIds, ...missingIds].sort(
+    (first, second) =>
+      Number(regionalIds.has(first)) - Number(regionalIds.has(second))
+  );
 
   const healthyIds = await filterHealthy(orderedIds);
+  console.warn(healthyIds);
 
   if (healthyIds.length === 0) {
+    console.warn(
+      "[overpass] All eligible mirrors are temporarily excluded by the circuit breaker"
+    );
     throw new AppError({
       statusCode: 502,
       errorCode: "OVERPASS_UNAVAILABLE",
-      message: "All Overpass instances are currently unavailable.",
-      expose: false
+      message:
+        "The map data providers are temporarily unavailable. Try again in a moment."
     });
   }
 
   const batches = chunk(healthyIds, OVERPASS_CONFIG.raceSize);
 
   for (const batch of batches) {
+    signal.throwIfAborted();
     const attempts = batch
       .map((id) => instanceById.get(id))
       .filter(
@@ -55,7 +92,7 @@ export async function queryOverpass(query: string): Promise<unknown> {
         return {
           instanceId: instance.id,
           controller,
-          promise: attemptQuery(instance, query, controller)
+          promise: attemptQuery(instance, query, controller, signal)
         };
       });
 
@@ -74,6 +111,7 @@ export async function queryOverpass(query: string): Promise<unknown> {
       await recordSuccess(winner.instanceId);
       return winner.data;
     } catch {
+      signal.throwIfAborted();
       await Promise.all(batch.map((id) => recordFailure(id)));
     }
   }
@@ -81,8 +119,8 @@ export async function queryOverpass(query: string): Promise<unknown> {
   throw new AppError({
     statusCode: 502,
     errorCode: "OVERPASS_UNAVAILABLE",
-    message: "All Overpass instances failed to respond.",
-    expose: false
+    message:
+      "The map data providers could not complete this request. Try again in a moment."
   });
 }
 
@@ -90,7 +128,7 @@ export async function queryOverpass(query: string): Promise<unknown> {
 
 interface QueryAttemptResult {
   instanceId: string;
-  data: unknown;
+  data: OverpassResponse;
 }
 
 /**
@@ -103,27 +141,70 @@ interface QueryAttemptResult {
 async function attemptQuery(
   instance: OverpassInstance,
   query: string,
-  controller: AbortController
+  controller: AbortController,
+  signal: AbortSignal
 ): Promise<QueryAttemptResult> {
-  const timeout = setTimeout(
-    () => controller.abort(),
-    OVERPASS_CONFIG.requestTimeoutMs
-  );
+  const start = performance.now();
+  const timeout = AbortSignal.timeout(OVERPASS_CONFIG.requestTimeoutMs);
+  let response: Response | undefined;
+  let reason = "network error";
 
   try {
-    const response = await osmFetch(new URL(instance.queryUrl), {
+    response = await osmFetch(new URL(instance.queryUrl), {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       body: `data=${encodeURIComponent(query)}`,
-      signal: controller.signal
+      signal: AbortSignal.any([controller.signal, signal, timeout])
     });
 
     if (!response.ok) {
-      throw new Error(`${instance.id} responded ${response.status}`);
+      reason = `HTTP ${response.status} ${response.statusText}`.trim();
+      void response.body?.cancel().catch(() => undefined);
+      throw new Error(reason);
     }
 
-    return { instanceId: instance.id, data: await response.json() };
-  } finally {
-    clearTimeout(timeout);
+    reason = "could not read response body";
+    const data = await response.json();
+    const body = data && typeof data === "object" ? data : null;
+    const elements = body && "elements" in body ? body.elements : undefined;
+    const remark = body && "remark" in body ? body.remark : undefined;
+    if (!Array.isArray(elements) || remark) {
+      reason = remark
+        ? "Overpass reported a runtime error"
+        : "missing elements array";
+      if (
+        typeof remark === "string" &&
+        !instance.id.startsWith("overpass-extra-")
+      ) {
+        reason = remark.trim().slice(0, 300);
+      }
+      throw new Error(reason);
+    }
+
+    return { instanceId: instance.id, data: { ...body, elements } };
+  } catch (error) {
+    if (!signal.aborted && !controller.signal.aborted) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      const networkCode =
+        cause && typeof cause === "object" && "code" in cause
+          ? cause.code
+          : undefined;
+      console.warn("[overpass] Mirror request failed", {
+        mirror: instance.name,
+        elapsedMs: Math.round(performance.now() - start),
+        status: response?.status,
+        contentType: response?.headers.get("content-type"),
+        reason: timeout.aborted
+          ? "request timed out"
+          : error instanceof SyntaxError
+            ? "invalid JSON"
+            : reason,
+        networkCode
+      });
+    }
+    throw error;
   }
 }

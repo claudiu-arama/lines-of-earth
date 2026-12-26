@@ -678,6 +678,18 @@ export const STYLE_OPTIONS = [
 
 export type FrameStyle = (typeof STYLE_OPTIONS)[number];
 
+export const CITY_LABEL_STYLES = {
+  fade: "Fade",
+  "top-rule": "Top rule",
+  "square-cartouche": "Square cartouche",
+  "right-plaque": "Right plaque",
+  "double-rule": "Double rule",
+  "split-caption": "Split caption",
+  "title-block": "Title block"
+} as const;
+
+export type CityLabelStyle = keyof typeof CITY_LABEL_STYLES;
+
 export const LAYER_MAPPING_SETS = Object.fromEntries(
   Object.entries(LAYER_MAPPING).map(([key, arr]) => [key, new Set(arr)])
 );

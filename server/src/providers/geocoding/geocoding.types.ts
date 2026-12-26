@@ -27,6 +27,9 @@ export interface GeocodingResult {
   osm_type: OsmType;
   city: string;
   country: string;
+  display_name?: string;
+  type?: string;
+  boundingbox?: [string, string, string, string];
   geolocation: Geolocation;
 }
 

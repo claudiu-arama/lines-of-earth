@@ -1,11 +1,15 @@
+import { useEffect, useRef } from "react";
+
 import { FRAME_CONFIG, THEMES } from "constants/layerConfigs";
 
 import { CityLabel } from "./CityLabel";
 
 import styles from "./MapViewport.module.scss";
 
-import type { FrameStyle } from "constants/layerConfigs";
-import type { RefObject } from "react";
+import type { Position } from "../types/globals.types";
+import type { LabelSettings } from "../types/label.types";
+import type { CityLabelStyle, FrameStyle } from "constants/layerConfigs";
+import type { CSSProperties, RefObject } from "react";
 
 // TODO: replace `any` with proper types
 //TODO: refactor and use Context API to avoid prop drilling
@@ -13,10 +17,10 @@ import type { RefObject } from "react";
 export function MapViewport({
   canvasRef,
   canvasSurfaceRef,
+  frameMatRef,
   cityLabelRef,
   mapViewportRef,
   isRoadFetching,
-  mirrorIndex,
   onCancelFetch,
   pathObjects,
   showFrame,
@@ -26,20 +30,21 @@ export function MapViewport({
   bgImageError,
   bgImageSource,
   blurredPlaceholder,
-  apiLength,
-  isRoadsSuccess,
-  isRoadError,
   layerColors,
   queryCity,
   labelSettings,
-  cityLabelColor
+  cityLabelStyle,
+  cityLabelColor,
+  isPlacingPin,
+  onPlacePin,
+  onCancelPinPlacement
 }: {
   canvasRef: any;
   canvasSurfaceRef: RefObject<HTMLDivElement | null>;
+  frameMatRef: RefObject<HTMLDivElement | null>;
   cityLabelRef: RefObject<HTMLDivElement | null>;
   mapViewportRef: any;
   isRoadFetching: any;
-  mirrorIndex: number | null;
   onCancelFetch: any;
   pathObjects: Record<string, Path2D> | null;
   showFrame: any;
@@ -49,31 +54,43 @@ export function MapViewport({
   bgImageError: any;
   bgImageSource: any;
   blurredPlaceholder: any;
-  apiLength: any;
-  isRoadsSuccess: any;
-  isRoadError: any;
   layerColors: any;
   queryCity: any;
-  labelSettings: any;
+  labelSettings: LabelSettings;
+  cityLabelStyle: CityLabelStyle;
   cityLabelColor: string;
+  isPlacingPin: boolean;
+  onPlacePin: (point?: Position) => void;
+  onCancelPinPlacement: () => void;
 }) {
   const hasMap = !!pathObjects;
+  const placePinRef = useRef<HTMLButtonElement>(null);
 
-  const frameCSSVars = {
-    "--mat": `${FRAME_CONFIG.mat[frameStyle]}px`,
+  useEffect(() => {
+    if (hasMap && isPlacingPin)
+      placePinRef.current?.focus({ preventScroll: true });
+  }, [hasMap, isPlacingPin]);
+
+  const frameLength = (value: number) => `calc(${value} * var(--frame-unit))`;
+  const frameCSSVars: CSSProperties & Record<`--${string}`, string> = {
+    "--mat": frameLength(FRAME_CONFIG.mat[frameStyle]),
     "--frame-paper": FRAME_CONFIG.paper,
     "--frame-ink": FRAME_CONFIG.ink,
     "--frame-modern-ink": FRAME_CONFIG.modernInk,
-    "--inner-b1": `${FRAME_CONFIG.innerBorder1}px`,
-    "--inner-gap": `${FRAME_CONFIG.innerGap}px`,
-    "--inner-b2": `${FRAME_CONFIG.innerBorder2}px`,
-    "--spread-b2": `${FRAME_CONFIG.innerBorder2}px`,
-    "--spread-gap": `${FRAME_CONFIG.innerBorder2 + FRAME_CONFIG.innerGap}px`,
-    "--spread-b1": `${FRAME_CONFIG.innerBorder2 + FRAME_CONFIG.innerGap + FRAME_CONFIG.innerBorder1}px`,
+    "--inner-b1": frameLength(FRAME_CONFIG.innerBorder1),
+    "--spread-b2": frameLength(FRAME_CONFIG.innerBorder2),
+    "--spread-gap": frameLength(
+      FRAME_CONFIG.innerBorder2 + FRAME_CONFIG.innerGap
+    ),
+    "--spread-b1": frameLength(
+      FRAME_CONFIG.innerBorder2 +
+        FRAME_CONFIG.innerGap +
+        FRAME_CONFIG.innerBorder1
+    ),
     "--vintage-rule": `${FRAME_CONFIG.vintage.rule}px`,
-    "--vintage-band": `${FRAME_CONFIG.vintage.band}px`,
-    "--vintage-dark": `${FRAME_CONFIG.vintage.darkLength}px`,
-    "--vintage-period": `${FRAME_CONFIG.vintage.period}px`
+    "--vintage-band": frameLength(FRAME_CONFIG.vintage.band),
+    "--vintage-dark": frameLength(FRAME_CONFIG.vintage.darkLength),
+    "--vintage-period": frameLength(FRAME_CONFIG.vintage.period)
   };
 
   return (
@@ -97,23 +114,39 @@ export function MapViewport({
                     ${showFrame && hasMap && frameOrientation === "landscape" ? styles.frameOuterLandscape : frameOrientation === "square" ? styles.frameOuterSquare : ""}
                   `}
           data-frame-style={frameStyle}
-          // TODO: replace `any` with proper types
-          style={showFrame && hasMap ? (frameCSSVars as any) : undefined}
+          style={showFrame && hasMap ? frameCSSVars : undefined}
         >
           <div
+            ref={frameMatRef}
             className={`${styles.mat} ${showFrame && hasMap ? styles.matVisible : styles.matHidden}`}
           >
             <div
               className={`${styles.doubleFrame} ${showFrame && hasMap ? styles.doubleFrameVisible : styles.doubleFrameHidden}`}
             >
-              <div
-                style={{ position: "relative", width: "100%", height: "100%" }}
-              >
+              <div className={styles.mapOpening}>
                 <div ref={canvasSurfaceRef} className={styles.canvasSurface}>
                   <canvas
                     ref={canvasRef}
                     className={`${styles.canvas} ${hasMap ? "" : styles.canvasHidden}`}
                   />
+                  {hasMap && isPlacingPin && (
+                    <button
+                      ref={placePinRef}
+                      type="button"
+                      className={styles.pinPlacementTarget}
+                      aria-label="Place location pin at map center with the keyboard, or click a location"
+                      onClick={(event) =>
+                        onPlacePin(
+                          event.detail === 0
+                            ? undefined
+                            : { x: event.clientX, y: event.clientY }
+                        )
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") onCancelPinPlacement();
+                      }}
+                    />
+                  )}
                 </div>
                 {showFrame && hasMap && (
                   <CityLabel
@@ -123,13 +156,12 @@ export function MapViewport({
                     }
                     country={queryCity?.country}
                     message="A city of seven hills"
-                    variant="fade"
+                    variant={cityLabelStyle}
                     bgColor={
                       layerColors["canvas"] ||
                       // TODO: replace `any` with proper types
                       (THEMES[0] as any).colors.canvas
                     }
-                    accentColor="#1a1a1a"
                     fontColor={cityLabelColor}
                     labelSettings={labelSettings}
                   />
@@ -139,30 +171,12 @@ export function MapViewport({
           </div>
         </div>
       </div>
-      {isRoadFetching && !isRoadsSuccess && (
+      {isRoadFetching && !hasMap && (
         <div className={styles.loadingScreen}>
           <div className={styles.loadingCard}>
             <div className={styles.spinnerLarge} />
             <h2 className={styles.loadingTitle}>Building City Network</h2>
-            <p className={styles.loadingSubtitle}>
-              Getting data from server{" "}
-              <strong>{mirrorIndex !== null ? mirrorIndex + 1 : 0}</strong> of{" "}
-              {apiLength}
-            </p>
-            <div className={styles.progressTrack}>
-              <div
-                className={styles.progressFill}
-                style={{
-                  width: `${((mirrorIndex !== null ? mirrorIndex + 1 : 0) / apiLength) * 100}%`
-                }}
-              />
-            </div>
-
-            {isRoadError && (
-              <p className={styles.loadingError}>
-                Trouble reaching this server — trying another…
-              </p>
-            )}
+            <p className={styles.loadingSubtitle}>Fetching map data…</p>
             <button className={styles.cancelButton} onClick={onCancelFetch}>
               Cancel
             </button>

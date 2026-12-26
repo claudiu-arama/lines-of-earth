@@ -1,31 +1,32 @@
 import { useQuery } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import fallbackImg from "assets/fallback.png";
 import placeholderImg from "assets/placeholder.webp";
 import { MapViewport } from "components/MapViewport";
-import { arrayofAPIs as api } from "constants/apis";
 import { LAYERS, STYLE_OPTIONS, THEMES } from "constants/layerConfigs";
 import { BLURRED_PLACEHOLDER } from "constants/staticConstants";
-import { exportToSVG } from "helpers/exportToSVG";
-import { responseRoads } from "helpers/formatCityHelper";
+import { createMapSVG } from "helpers/exportToSVG";
 import { formatLatLon } from "helpers/mathHelpers";
-import { fetchCitySuggestions } from "helpers/nominatimService";
+import { fetchCitySuggestions } from "helpers/osmProxy";
 import { usePrecalculatePaths } from "hooks/data/usePrecalculatePaths";
 import { useRoadsData } from "hooks/data/useRoadsData";
 import { useBackgroundImage } from "hooks/ui/useBackgroundImage";
 import { useCameraControls } from "hooks/ui/useCameraControls";
 import { useDrawLogic } from "hooks/ui/useDrawLogic";
 
+import { LocationPinControls } from "./LocationPinControls";
 import { MapControls } from "./MapControls";
+import { MapPreview } from "./MapPreview";
+import { OverpassHealthPanel } from "./OverpassHealthPanel";
 
 import style from "./App.module.scss";
 
-import type { CanvasCoords, CityData } from "../types/globals.types";
+import type { CanvasCoords, CityData, Position } from "../types/globals.types";
 import type { LabelSettings, LayerDef, LayerList } from "../types/label.types";
-import type { QueryClient } from "@tanstack/react-query";
-import type { FrameStyle } from "constants/layerConfigs";
+import type { CityLabelStyle, FrameStyle } from "constants/layerConfigs";
+import type { MapSVG } from "helpers/exportToSVG";
 
 const createDefaultLayerVisibility = (): LayerList => ({
   ...Object.fromEntries(
@@ -41,6 +42,7 @@ export default function App() {
   // -- UI State --
   const [inputValue, setInputValue] = useState<string>("");
   const [inputQuery, setInputQuery] = useState<string>("");
+  const [cityLabelStyle, setCityLabelStyle] = useState<CityLabelStyle>("fade");
   const [labelSettings, setLabelSettings] = useState<LabelSettings>({
     showCountryName: {
       enabled: true
@@ -67,6 +69,10 @@ export default function App() {
   const [bgImageError] = useState<boolean>(false);
   const [showFrame, setShowFrame] = useState<boolean>(true);
   const [frameOrientation, setFrameOrientation] = useState<string>("portrait");
+  const [mapPreview, setMapPreview] = useState<MapSVG | null>(null);
+  const [pinPosition, setPinPosition] = useState<Position | null>(null);
+  const [pinColorOverride, setPinColorOverride] = useState<string | null>(null);
+  const [isPlacingPin, setIsPlacingPin] = useState(false);
   // -- Data State --
   const [pathObjects, setPathObjects] = useState<Record<string, Path2D> | null>(
     null
@@ -77,7 +83,6 @@ export default function App() {
   // -- Performance Data --
   const fetchDurationRef = useRef<number | null>(null);
   const renderDurationRef = useRef<number | null>(null);
-  const [mirrorIndex, setMirrorIndex] = useState<number | null>(null);
   // -- Camera & Interaction --
   const transformRef = useRef<CanvasCoords>({
     x: 0,
@@ -86,12 +91,18 @@ export default function App() {
   });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const frameMatRef = useRef<HTMLDivElement | null>(null);
   const cityLabelRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapViewportRef = useRef<HTMLDivElement | null>(null);
   const bgImageRef = useRef<HTMLImageElement | null>(null);
   const queryClient = useQueryClient();
   const [selectedTheme, setSelectedTheme] = useState(0);
+  const pinColor = pinColorOverride ?? "#e63946";
+  const locationPin = useMemo(
+    () => pinPosition && { position: pinPosition, color: pinColor },
+    [pinPosition, pinColor]
+  );
   const [layerColors, setLayerColors] = useState<Record<string, string>>(
     () => ({ ...THEMES[0].colors })
   );
@@ -136,21 +147,9 @@ export default function App() {
     data: processedData,
     isError: isRoadError,
     isFetching: isRoadFetching,
-    isSuccess: isRoadsSuccess,
-    // isPending: isRoadsPending,
-    error: isRoadErrorInfo
-  } = useRoadsData(
-    queryCity as CityData,
-    responseRoads,
-    {
-      enabled: !!queryCity,
-      staleTime: 1000 * 60 * 3,
-      gcTime: 1000 * 60 * 3
-    },
-    setMirrorIndex as React.Dispatch<React.SetStateAction<number | null>>,
-    fetchDurationRef as React.RefObject<number | null>,
-    queryClient as QueryClient
-  );
+    error: isRoadErrorInfo,
+    refetch: refetchRoads
+  } = useRoadsData(queryCity, fetchDurationRef);
 
   // MARK: Draw/Render Logic
   const drawScene = useDrawLogic(
@@ -160,28 +159,38 @@ export default function App() {
     transformRef as React.RefObject<CanvasCoords>,
     visibleLayers as Record<string, boolean>,
     layerColors,
-    THEMES[selectedTheme]
+    THEMES[selectedTheme],
+    locationPin
   );
 
   const { redrawOnResize } = drawScene;
   useLayoutEffect(() => {
     redrawOnResize();
-  }, [showFrame, frameOrientation, selectedStyle, redrawOnResize]);
+  }, [showFrame, frameOrientation, selectedStyle, isCollapsed, redrawOnResize]);
 
-  //MARK: precalculated paths
+  const { zoom, setSliderZoom, resetZoom } = useCameraControls(
+    canvasRef,
+    transformRef,
+    drawScene
+  );
+
   usePrecalculatePaths(
     processedData ?? null,
     containerRef as React.RefObject<HTMLDivElement>,
     setPathObjects,
-    transformRef as React.RefObject<CanvasCoords>,
+    resetZoom,
     renderDurationRef as React.RefObject<number | null>
   );
 
-  // MARK: Camera Control
-  useCameraControls(canvasRef, transformRef, drawScene);
-
   const handleCitySelect = (city: CityData) => {
+    if (city === queryCity && isRoadError) {
+      void refetchRoads();
+      return;
+    }
+
     setPathObjects(null);
+    setPinPosition(null);
+    setIsPlacingPin(false);
     renderDurationRef.current = null;
     fetchDurationRef.current = null;
     setQueryCity(city);
@@ -189,35 +198,41 @@ export default function App() {
       enabled: true,
       text: formatLatLon(city.lat, city.lon, 4)
     });
-    queryClient.invalidateQueries({ queryKey: ["roads", city.areaId] });
   };
 
   const handleOnChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setInputValue(e.target.value);
   };
 
+  const searchText = inputValue.trim();
+
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setPathObjects(null);
-      setInputQuery(inputValue as string);
-    }, 500);
+    const timer = setTimeout(() => setInputQuery(searchText), 500);
     return () => clearTimeout(timer);
-  }, [inputValue]);
+  }, [searchText]);
 
   //MARK: get city suggestions
-  const { data: cityData, isFetching: isCityFetching } = useQuery({
+  const {
+    data: cityData,
+    isFetching: isCityFetching,
+    error: citySearchError
+  } = useQuery({
     queryKey: ["cityQuery", inputQuery],
-    queryFn: () => fetchCitySuggestions(inputQuery as string),
-    enabled: (inputQuery as string).length > 2,
+    queryFn: ({ signal }) => fetchCitySuggestions(inputQuery, signal),
+    enabled: inputQuery.length >= 3,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     staleTime: 1000 * 60 * 5
   });
 
-  const handleExport = () =>
-    exportToSVG({
+  const handlePreview = () => {
+    const map = createMapSVG({
       data: processedData,
       canvas: canvasRef.current,
+      frameMat: frameMatRef.current,
       cityLabel: cityLabelRef.current,
+      locationPin,
       transform: transformRef.current,
       visibleLayers,
       city: queryCity,
@@ -226,9 +241,63 @@ export default function App() {
       layerColors,
       themeColors: THEMES[selectedTheme].colors
     });
+    if (map) setMapPreview(map);
+  };
+
+  const togglePinPlacement = () => {
+    if (!isPlacingPin) {
+      canvasRef.current?.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+    setIsPlacingPin(!isPlacingPin);
+  };
+
+  const placePin = (point?: Position) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const bounds = canvas.getBoundingClientRect();
+    const { x, y, scale } = transformRef.current;
+    const canvasX = point ? point.x - bounds.left : bounds.width / 2;
+    const canvasY = point ? point.y - bounds.top : bounds.height / 2;
+    setPinPosition({ x: (canvasX - x) / scale, y: (canvasY - y) / scale });
+    setIsPlacingPin(false);
+  };
 
   return (
-    <div className={style.pageContainer} ref={containerRef}>
+    <div
+      className={`${style.pageContainer} ${pathObjects ? style.mapLayout : ""} ${isCollapsed ? style.controlsCollapsed : ""}`}
+      ref={containerRef}
+    >
+      <div className={style.mapPane}>
+        <MapViewport
+          canvasRef={canvasRef}
+          canvasSurfaceRef={canvasSurfaceRef}
+          frameMatRef={frameMatRef}
+          cityLabelRef={cityLabelRef}
+          mapViewportRef={mapViewportRef}
+          isRoadFetching={isRoadFetching}
+          queryCity={queryCity}
+          onCancelFetch={() => {
+            queryClient.cancelQueries({ queryKey: ["roads"] });
+            setQueryCity(null);
+          }}
+          pathObjects={pathObjects}
+          showFrame={showFrame}
+          frameOrientation={frameOrientation}
+          bgImageLoaded={bgImageLoaded}
+          bgImageError={bgImageError}
+          bgImageSource={getBackgroundImageSource()}
+          blurredPlaceholder={BLURRED_PLACEHOLDER}
+          layerColors={layerColors}
+          labelSettings={labelSettings}
+          cityLabelStyle={cityLabelStyle}
+          cityLabelColor={THEMES[selectedTheme].colors.express}
+          frameStyle={selectedStyle}
+          isPlacingPin={isPlacingPin}
+          onPlacePin={placePin}
+          onCancelPinPlacement={() => setIsPlacingPin(false)}
+        />
+      </div>
+
       <div className={style.searchOverlay}>
         <MapControls
           isCollapsed={isCollapsed}
@@ -245,13 +314,19 @@ export default function App() {
           inputValue={inputValue}
           isRoadError={isRoadError}
           isRoadErrorInfo={isRoadErrorInfo}
-          cityData={cityData}
-          setQueryCity={setQueryCity}
-          setPathObjects={setPathObjects}
-          setInputValue={setInputValue}
+          cityData={searchText === inputQuery ? cityData : undefined}
+          citySearchError={searchText === inputQuery ? citySearchError : null}
+          onChangeCity={() => {
+            setQueryCity(null);
+            setPathObjects(null);
+            setInputValue("");
+            setInputQuery("");
+            setPinPosition(null);
+            setIsPlacingPin(false);
+          }}
           setFrameOrientation={setFrameOrientation}
           frameOrientation={frameOrientation}
-          isCityFetching={isCityFetching}
+          isCityFetching={searchText === inputQuery && isCityFetching}
           isRoadFetching={isRoadFetching}
           setVisibleLayers={setVisibleLayers}
           setShowFrame={setShowFrame}
@@ -259,43 +334,38 @@ export default function App() {
           layerColors={layerColors}
           selectedTheme={selectedTheme}
           onThemeChange={applyTheme}
+          zoom={zoom}
+          onZoomChange={setSliderZoom}
+          locationPinControls={
+            <LocationPinControls
+              hasPin={!!locationPin}
+              isPlacing={isPlacingPin}
+              color={pinColor}
+              customColor={pinColorOverride !== null}
+              onTogglePlacement={togglePinPlacement}
+              onRemove={() => {
+                setPinPosition(null);
+                setIsPlacingPin(false);
+              }}
+              onColorChange={setPinColorOverride}
+            />
+          }
           onResetLayers={resetLayers}
           labelSettings={labelSettings}
+          cityLabelStyle={cityLabelStyle}
+          onCityLabelStyleChange={setCityLabelStyle}
           updateLabelSettings={updateLabelSettings}
           selectedStyle={selectedStyle}
           setSelectedStyle={setSelectedStyle}
-          onExport={handleExport}
+          onPreview={handlePreview}
         />
       </div>
 
-      <MapViewport
-        canvasRef={canvasRef}
-        canvasSurfaceRef={canvasSurfaceRef}
-        cityLabelRef={cityLabelRef}
-        mapViewportRef={mapViewportRef}
-        isRoadFetching={isRoadFetching}
-        isRoadsSuccess={isRoadsSuccess}
-        isRoadError={isRoadError}
-        mirrorIndex={mirrorIndex}
-        apiLength={api.length}
-        queryCity={queryCity}
-        onCancelFetch={() => {
-          queryClient.cancelQueries({ queryKey: ["roads"] });
-          setQueryCity(null);
-          setMirrorIndex(0);
-        }}
-        pathObjects={pathObjects}
-        showFrame={showFrame}
-        frameOrientation={frameOrientation}
-        bgImageLoaded={bgImageLoaded}
-        bgImageError={bgImageError}
-        bgImageSource={getBackgroundImageSource()}
-        blurredPlaceholder={BLURRED_PLACEHOLDER}
-        layerColors={layerColors}
-        labelSettings={labelSettings}
-        cityLabelColor={THEMES[selectedTheme].colors.express}
-        frameStyle={selectedStyle}
-      />
+      {!pathObjects && <OverpassHealthPanel />}
+
+      {mapPreview && (
+        <MapPreview map={mapPreview} onClose={() => setMapPreview(null)} />
+      )}
     </div>
   );
 }

@@ -31,9 +31,9 @@ src/
 
 **Data flow, roughly:**
 
-1. `QueryForm` takes a city search input → `nominatimService` geocodes it.
-2. Once a city is selected, `useRoadsData` queries the Overpass API (via `overpassService`, which attempts to get the details from multiple public mirrors) for the road network within that city's boundary.
-3. `formatCityHelper`/`queryHelpers` reshape the raw Overpass response; `usePrecalculatePaths` converts geometry into drawable `Path2D` objects (via `locationHelpers`/`mathHelpers` for coordinate projection and path simplification).
+1. `QueryForm` submits a city search to `/api/cities/search`.
+2. City search and road requests go through the local API. The server calls Nominatim and Overpass and uses Redis to cache city searches and track Overpass mirror health.
+3. `formatCityHelper` reshapes the raw Overpass response; `usePrecalculatePaths` converts geometry into drawable `Path2D` objects.
 4. `useDrawLogic` renders those paths onto `<canvas>` inside `MapViewport`, styled per the active layer/color preset (`constants/layerConfigs`).
 5. `exportToSVG` can re-render the same processed data as a standalone SVG file for export/printing.
 
@@ -43,7 +43,7 @@ Path aliases are configured (see [Tooling](#tooling)) so imports read from the p
 
 The project is being incrementally migrated from `.js`/`.jsx` to `.ts`/`.tsx`. All tooling is already in place — `tsconfig.json`, path aliases, ESLint, and Vite all understand TypeScript today — so files can be converted one at a time without breaking anything in between.
 
-- **Converted:** most of `src/helpers/` (`mathHelpers.ts`, `utilities.ts`, `nominatimService.ts`, etc.)
+- **Converted:** most of `src/helpers/` (`mathHelpers.ts`, `utilities.ts`, `osmProxy.ts`, etc.)
 - **Not yet converted:** all of `src/components/`, all of `src/hooks/`, and a few remaining files in `src/helpers/` and `src/constants/`
 
 If you're converting a file, rename `.jsx` → `.tsx` (or `.js` → `.ts` for non-JSX files), then run `pnpm run typecheck` to see what needs annotating. Small, incremental PRs are preferred over large batch conversions.
@@ -74,42 +74,55 @@ Then open the printed `localhost` URL.
 
 ## Running the backend (server + Redis)
 
-The app is being migrated to route its Nominatim/Overpass calls through a proxy server (`server/`) instead of calling those public APIs directly from the browser. If you're working on the frontend and just need the API running locally — not developing the server itself — this is the fastest path.
+The browser sends city and road requests to the proxy server (`server/`) through same-origin `/api` routes. In development, Vite forwards those requests to `http://127.0.0.1:3000`. A deployed frontend needs its hosting service to forward `/api/*` to the backend under the same origin.
 
 The server depends on **Redis** (used for Overpass mirror health-tracking and latency-based routing), so it isn't enough to just run the server on its own — Redis needs to be reachable too.
 
 ### Option A — Docker Compose (recommended)
 
-This starts both the server and Redis together, with no local Node/pnpm setup required for the backend.
+This starts both the server and Redis. Compose supplies the Redis image and configures `REDIS_URL=redis://redis:6379` inside the server container. Host ports 3000 and 6379 bind to loopback for local development.
 
-**Prerequisite:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running.
-
-From the repo root:
+Check the CLI, Compose plugin, and running engine:
 
 ```bash
-docker compose up
+docker --version
+docker compose version
+docker info
 ```
 
-First run will build the server's image (installs its dependencies inside the container), which takes a minute or two. Subsequent runs start instantly. Your local `server/` folder is mounted into the container, so editing server code on your machine takes effect immediately (no rebuild needed) — the container runs `pnpm dev` under the hood.
+On Ubuntu, either [Docker Desktop](https://docs.docker.com/desktop/setup/install/linux/ubuntu/) or [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/ubuntu/) works. If Docker Desktop is installed and stopped, launch it from the desktop or run `systemctl --user start docker-desktop`.
 
-To run it in the background instead of tying up a terminal:
+From the repo root, start the containers and wait for both health checks:
 
 ```bash
-docker compose up -d
+docker compose up -d --build --wait
 ```
+
+The first run downloads Redis and builds the API image. Your local `server/` folder is mounted into the API container for development.
 
 **Verify it's up:**
 
 ```bash
-curl http://localhost:3000/health
-# → OK
+docker compose ps
+docker compose exec redis redis-cli ping
+curl -fsS http://127.0.0.1:3000/health
 ```
+
+Redis should respond `PONG` and the API should respond `OK`. Then run `pnpm run dev` from the repo root and open the URL Vite prints. Type at least three characters of a city name. Suggestions are requested after a 500 ms pause.
+
+The proxy uses Redis to cache city suggestions and enforce a one-second request interval. `NOMINATIM_URL` can point the server at a different Nominatim instance. Consult the provider about use of autocomplete for your deployment. [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)
 
 **View logs** (useful if something looks wrong):
 
 ```bash
 docker compose logs -f server
 ```
+
+In Docker Desktop, open **Containers**, expand the Compose project, select **server**, and open **Logs**. Retry the city lookup and look for `[overpass] Mirror request failed`. The entry shows the mirror, elapsed time, HTTP status, response content type, and failure reason. In browser DevTools, the `/api/roads` response shows the proxy's error code.
+
+The proxy tries Private.coffee, VK Maps, and any configured worldwide providers first. For city bounds within the configured European or North American coverage, it can also fall back to the corresponding Dresel endpoint. The coverage checks use conservative rectangles within each extract, so some cities near the edges use the worldwide providers. [Dresel endpoint coverage](https://ovp.dresel.systems/en/faq.html#data)
+
+To add worldwide providers, set `OVERPASS_EXTRA_API_URLS` on the server to a comma-separated list of complete interpreter URLs. For example, NextGIS supplies a worldwide endpoint of the form `https://overpass.nextgis.com/YOUR_API_KEY/api/interpreter`. With Compose, set the variable in the environment where you run `docker compose up -d server` so the server container picks it up. [Public Overpass API instances](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances)
 
 **Stop everything:**
 
@@ -122,13 +135,15 @@ docker compose down
 Only needed if you specifically want to run the server outside Docker. You still need Redis reachable somewhere — the simplest way is to start just the Redis container from the same Compose file and run the server yourself:
 
 ```bash
-docker compose up redis      # Redis only, in the background
+docker compose up -d redis
 cd server
 pnpm install                 # first time only
 pnpm dev
 ```
 
 The server reads `REDIS_URL` from the environment, falling back to `redis://localhost:6379` if unset — which matches the port Docker Compose exposes, so no extra configuration is needed.
+
+For a fully native setup on Ubuntu, use `redis-server --version` and `redis-cli --version` to check for a local install. Install Redis and its CLI using `sudo apt update` and `sudo apt install redis-server redis-tools`, then run `sudo systemctl enable --now redis-server` and verify with `redis-cli ping`. Use one Redis instance on port 6379.
 
 ### What's available once it's running
 

@@ -3,6 +3,7 @@ export interface OverpassInstance {
   name: string;
   queryUrl: string;
   statusUrl: string;
+  coverage?: { south: number; north: number; west: number; east: number };
 }
 
 export interface OverpassConfig {

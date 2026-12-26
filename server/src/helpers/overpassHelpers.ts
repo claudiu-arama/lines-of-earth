@@ -1,4 +1,3 @@
-import type { OsmType } from "../types/osm.types.ts";
 import type { RoadsQueryTarget } from "../types/roads.types.ts";
 
 /**
@@ -7,14 +6,15 @@ import type { RoadsQueryTarget } from "../types/roads.types.ts";
  * @returns The Overpass API query string.
  */
 export function buildRoadsQuery(target: RoadsQueryTarget): string {
-  const areaId = getOverpassAreaId(target.osm_id, target.osm_type);
-
   let scope: string;
   let areaDeclaration = "";
 
-  if (areaId) {
+  if (target.osm_type === "relation" || target.osm_type === "way") {
     scope = "area.searchArea";
-    areaDeclaration = `area(${areaId})->.searchArea;`;
+    areaDeclaration =
+      target.osm_type === "relation"
+        ? `area(${target.osm_id + 3600000000})->.searchArea;`
+        : `way(id:${target.osm_id});map_to_area->.searchArea;`;
   } else {
     // Some results (e.g. certain Scottish cities) come back as a `node`
     // with no derivable area — fall back to a bounding box instead.
@@ -29,7 +29,7 @@ export function buildRoadsQuery(target: RoadsQueryTarget): string {
   }
 
   return `
-    [timeout:300][out:json];
+    [timeout:60][out:json];
     ${areaDeclaration}
     (
         ${highways(scope)}
@@ -41,22 +41,6 @@ export function buildRoadsQuery(target: RoadsQueryTarget): string {
 }
 
 // Helpers
-
-const RELATION_AREA_ID_OFFSET = 3600000000;
-const WAY_AREA_ID_OFFSET = 2400000000;
-
-const getOverpassAreaId = (osmId: number, osmType: OsmType): number | null => {
-  if (osmType === "relation") {
-    return osmId + RELATION_AREA_ID_OFFSET;
-  }
-
-  if (osmType === "way") {
-    return osmId + WAY_AREA_ID_OFFSET;
-  }
-
-  // node → no derivable area, bbox fallback will be used
-  return null;
-};
 
 const highways = (scope: string) => `
       way["highway"](${scope});

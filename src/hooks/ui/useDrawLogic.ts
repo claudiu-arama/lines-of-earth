@@ -2,15 +2,50 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import { LAYERS } from "constants/layerConfigs";
 import { SCALE_BASE } from "constants/staticConstants";
+import {
+  getPinCanvasPosition,
+  LOCATION_PIN_OUTLINE,
+  LOCATION_PIN_OUTLINE_WIDTH,
+  LOCATION_PIN_PATH,
+  LOCATION_PIN_SIZE_MULTIPLIER
+} from "helpers/locationPin";
 
-import type { CanvasCoords, Themes } from "../../types/globals.types";
+import type {
+  CanvasCoords,
+  LocationPin,
+  Themes
+} from "../../types/globals.types";
 
 type DrawProps = {
   pathObjects: Record<string, Path2D> | null;
   visibleLayers: Record<string, boolean>;
   layerColors: Record<string, string>;
   theme: Themes;
+  locationPin: LocationPin | null;
 };
+
+let pinPath: Path2D | undefined;
+
+function drawLocationPin(
+  ctx: CanvasRenderingContext2D | null,
+  pin: LocationPin | null,
+  camera: CanvasCoords,
+  dpr: number
+) {
+  if (!ctx || !pin) return;
+  const { x, y } = getPinCanvasPosition(pin.position, camera);
+  const path = (pinPath ??= new Path2D(LOCATION_PIN_PATH));
+  const pinScale = dpr * LOCATION_PIN_SIZE_MULTIPLIER;
+  ctx.save();
+  ctx.setTransform(pinScale, 0, 0, pinScale, x * dpr, y * dpr);
+  ctx.fillStyle = pin.color;
+  ctx.strokeStyle = LOCATION_PIN_OUTLINE;
+  ctx.lineWidth = LOCATION_PIN_OUTLINE_WIDTH;
+  ctx.lineJoin = "round";
+  ctx.fill(path, "evenodd");
+  ctx.stroke(path);
+  ctx.restore();
+}
 
 // Single place that decides the background, shared by drawFull and drawPan.
 const resolveBackground = (
@@ -34,7 +69,8 @@ export const useDrawLogic = (
   transformRef: React.RefObject<CanvasCoords>,
   visibleLayers: Record<string, boolean>,
   layerColors: Record<string, string>,
-  theme: Themes
+  theme: Themes,
+  locationPin: LocationPin | null = null
 ) => {
   const ctxRef = useRef<CanvasRenderingContext2D>(null);
   const offscreenRef = useRef<OffscreenCanvas | null>(null);
@@ -51,9 +87,16 @@ export const useDrawLogic = (
     pathObjects,
     visibleLayers,
     layerColors,
-    theme
+    theme,
+    locationPin
   });
-  latestPropsRef.current = { pathObjects, visibleLayers, layerColors, theme };
+  latestPropsRef.current = {
+    pathObjects,
+    visibleLayers,
+    layerColors,
+    theme,
+    locationPin
+  };
 
   //expensive draw
   const drawFull = useCallback(() => {
@@ -166,6 +209,7 @@ export const useDrawLogic = (
       bitmapWidth,
       bitmapHeight
     );
+    drawLocationPin(ctx, latestPropsRef.current.locationPin, transform, dpr);
 
     // Present the bitmap at the size it was drawn for, even while the frame resizes.
     if (previousDraw?.width !== displayWidth) {
@@ -186,7 +230,14 @@ export const useDrawLogic = (
   //cheap-er draw
   const drawPan = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !offscreenRef.current || !baseTransformRef.current) {
+    const camera = transformRef.current;
+    const base = baseTransformRef.current;
+    if (
+      !canvas ||
+      !offscreenRef.current ||
+      !base ||
+      base.scale !== camera.scale
+    ) {
       drawFull();
       return;
     }
@@ -194,11 +245,10 @@ export const useDrawLogic = (
     const ctx = (ctxRef.current ??= canvas.getContext("2d"));
     const dpr = window.devicePixelRatio || 1;
 
-    const dx = (transformRef.current.x - baseTransformRef.current.x) * dpr;
-    const dy = (transformRef.current.y - baseTransformRef.current.y) * dpr;
+    const dx = (camera.x - base.x) * dpr;
+    const dy = (camera.y - base.y) * dpr;
 
-    const baseScale = baseTransformRef.current.scale;
-    const multiplier = baseScale > SCALE_BASE ? 2 : 1;
+    const multiplier = base.scale > SCALE_BASE ? 2 : 1;
 
     const offsetX = multiplier > 1 ? Math.round(canvas.width / 2) : 0;
     const offsetY = multiplier > 1 ? Math.round(canvas.height / 2) : 0;
@@ -224,6 +274,7 @@ export const useDrawLogic = (
       canvas.width,
       canvas.height
     );
+    drawLocationPin(ctx, latestPropsRef.current.locationPin, camera, dpr);
   }, [canvasRef, transformRef, drawFull]);
 
   const drawScene = useCallback(() => {
@@ -262,7 +313,7 @@ export const useDrawLogic = (
   // Redraw whenever anything that affects the picture changes.
   useLayoutEffect(() => {
     redrawNow();
-  }, [pathObjects, visibleLayers, layerColors, theme, redrawNow]);
+  }, [pathObjects, visibleLayers, layerColors, theme, locationPin, redrawNow]);
 
   const redrawOnResize = useCallback(() => {
     const surface = canvasSurfaceRef.current;
@@ -294,5 +345,5 @@ export const useDrawLogic = (
     };
   }, [canvasSurfaceRef, redrawOnResize]);
 
-  return { drawScene, drawSceneFull, redrawOnResize };
+  return { drawScene, drawSceneFull, redrawOnResize, redrawNow };
 };

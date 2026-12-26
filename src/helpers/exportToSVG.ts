@@ -1,11 +1,19 @@
 import { FRAME_CONFIG, LAYERS } from "constants/layerConfigs";
 import { PERCENT_45 } from "constants/staticConstants";
 
+import {
+  getPinCanvasPosition,
+  LOCATION_PIN_OUTLINE,
+  LOCATION_PIN_OUTLINE_WIDTH,
+  LOCATION_PIN_PATH,
+  LOCATION_PIN_SIZE_MULTIPLIER
+} from "./locationPin";
 import { forEachMapPath } from "./mapGeometry";
 
 import type {
   CanvasCoords,
   CityData,
+  LocationPin,
   ResponseRoads,
   Themes
 } from "../types/globals.types";
@@ -15,7 +23,9 @@ import type { FrameStyle } from "constants/layerConfigs";
 type ExportOptions = {
   data: ResponseRoads | null | undefined;
   canvas: HTMLCanvasElement | null;
+  frameMat?: HTMLDivElement | null;
   cityLabel: HTMLDivElement | null;
+  locationPin?: LocationPin | null;
   transform: CanvasCoords;
   visibleLayers: LayerList;
   city: CityData | null;
@@ -23,6 +33,11 @@ type ExportOptions = {
   frameOrientation: string;
   layerColors: Record<string, string>;
   themeColors: Themes["colors"];
+};
+
+export type MapSVG = {
+  blob: Blob;
+  filename: string;
 };
 
 const PRINT_SCALE = 4;
@@ -42,7 +57,12 @@ const rect = (
 ) =>
   `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${xml(fill)}"/>`;
 
-function renderFrame(style: FrameStyle, width: number, height: number) {
+function renderFrame(
+  style: FrameStyle,
+  width: number,
+  height: number,
+  padding: number
+) {
   const {
     mat,
     paper,
@@ -53,23 +73,29 @@ function renderFrame(style: FrameStyle, width: number, height: number) {
     innerBorder2,
     vintage
   } = FRAME_CONFIG;
-  const padding = mat[style];
+  const frameScale = padding / mat[style];
   const expandedRect = (inset: number, color: string) =>
     rect(-inset, -inset, width + inset * 2, height + inset * 2, color);
 
   let trim = "";
   switch (style) {
     case "modern":
-      trim = expandedRect(innerBorder1, modernInk);
+      trim = expandedRect(innerBorder1 * frameScale, modernInk);
       break;
     case "classic":
       trim =
-        expandedRect(innerBorder1 + innerGap + innerBorder2, ink) +
-        expandedRect(innerGap + innerBorder2, paper) +
-        expandedRect(innerBorder2, ink);
+        expandedRect(
+          (innerBorder1 + innerGap + innerBorder2) * frameScale,
+          ink
+        ) +
+        expandedRect((innerGap + innerBorder2) * frameScale, paper) +
+        expandedRect(innerBorder2 * frameScale, ink);
       break;
     case "vintage": {
-      const { rule, band, darkLength, period } = vintage;
+      const { rule } = vintage;
+      const band = vintage.band * frameScale;
+      const darkLength = vintage.darkLength * frameScale;
+      const period = vintage.period * frameScale;
       const inset = rule + band;
       const lightLength = period - darkLength;
       const strip = (
@@ -108,9 +134,41 @@ function renderLabel(
 ) {
   const { left, top } = canvasBounds;
   const bounds = label.getBoundingClientRect();
-  const background =
-    getComputedStyle(label).getPropertyValue("--label-bg").trim() ||
-    canvasColor;
+  const x = bounds.left - left;
+  const y = bounds.top - top;
+  const { width, height } = bounds;
+  const style = label.dataset.labelStyle ?? "fade";
+  const css = getComputedStyle(label);
+  const background = css.getPropertyValue("--label-bg").trim() || canvasColor;
+  const fade = style === "fade";
+  const topBorder = parseFloat(css.borderTopWidth) || 0;
+  const rightBorder = parseFloat(css.borderRightWidth) || 0;
+  const bottomBorder = parseFloat(css.borderBottomWidth) || 0;
+  const leftBorder = parseFloat(css.borderLeftWidth) || 0;
+  const borderHeight = Math.max(0, height - topBorder - bottomBorder);
+  const borders =
+    (topBorder ? rect(x, y, width, topBorder, css.borderTopColor) : "") +
+    (rightBorder
+      ? rect(
+          x + width - rightBorder,
+          y + topBorder,
+          rightBorder,
+          borderHeight,
+          css.borderRightColor
+        )
+      : "") +
+    (bottomBorder
+      ? rect(
+          x,
+          y + height - bottomBorder,
+          width,
+          bottomBorder,
+          css.borderBottomColor
+        )
+      : "") +
+    (leftBorder
+      ? rect(x, y + topBorder, leftBorder, borderHeight, css.borderLeftColor)
+      : "");
   const range = document.createRange();
   const text = [...label.querySelectorAll("h1, p")].flatMap((field) => {
     const node = field.firstChild;
@@ -171,22 +229,38 @@ function renderLabel(
     });
   });
 
-  return `<g id="city-label">
+  return `<g id="city-label" data-style="${xml(style)}" clip-path="url(#label-clip)">
     <defs>
+      <clipPath id="label-clip">${rect(x, y, width, height, "#fff")}</clipPath>
+      ${
+        fade
+          ? `
       <linearGradient id="label-fade" x2="0%" y2="100%">
         <stop offset="0%" stop-color="${xml(background)}" stop-opacity="0"/>
         <stop offset="${PERCENT_45}%" stop-color="${xml(background)}"/>
-      </linearGradient>
+      </linearGradient>`
+          : ""
+      }
     </defs>
-    ${rect(bounds.left - left, bounds.top - top, bounds.width, bounds.height, "url(#label-fade)")}
+    ${rect(x, y, width, height, fade ? "url(#label-fade)" : css.backgroundColor)}
+    ${borders}
     ${text.join("")}
   </g>`;
 }
 
-export function exportToSVG({
+function renderLocationPin(pin: LocationPin, transform: CanvasCoords) {
+  const { x, y } = getPinCanvasPosition(pin.position, transform);
+  return `<path id="location-pin" transform="translate(${x} ${y}) scale(${LOCATION_PIN_SIZE_MULTIPLIER})" d="${LOCATION_PIN_PATH}"
+    fill="${xml(pin.color)}" fill-rule="evenodd" stroke="${LOCATION_PIN_OUTLINE}"
+    stroke-width="${LOCATION_PIN_OUTLINE_WIDTH}" stroke-linejoin="round"/>`;
+}
+
+export function createMapSVG({
   data,
   canvas,
+  frameMat,
   cityLabel,
+  locationPin,
   transform,
   visibleLayers,
   city,
@@ -202,7 +276,11 @@ export function exportToSVG({
   if (!width || !height) return;
 
   const { scale, x, y } = transform;
-  const padding = frameStyle ? FRAME_CONFIG.mat[frameStyle] : 0;
+  const padding = frameStyle
+    ? frameMat
+      ? parseFloat(getComputedStyle(frameMat).paddingTop)
+      : FRAME_CONFIG.mat[frameStyle]
+    : 0;
   const exportWidth = width + 2 * padding;
   const exportHeight = height + 2 * padding;
   const colorFor = (key: keyof typeof themeColors) =>
@@ -246,21 +324,29 @@ export function exportToSVG({
     viewBox="${-padding} ${-padding} ${exportWidth} ${exportHeight}"
     width="${Math.round(exportWidth * PRINT_SCALE)}" height="${Math.round(exportHeight * PRINT_SCALE)}">
     <defs><clipPath id="canvas-clip">${rect(0, 0, width, height, "#fff")}</clipPath></defs>
-    ${frameStyle ? renderFrame(frameStyle, width, height) : ""}
+    ${frameStyle ? renderFrame(frameStyle, width, height, padding) : ""}
     <g id="map" clip-path="url(#canvas-clip)">
       ${rect(0, 0, width, height, colorFor("canvas"))}
       ${water}
       ${layers.join("")}
+      ${locationPin ? renderLocationPin(locationPin, transform) : ""}
       ${frameStyle && cityLabel ? renderLabel(cityLabel, canvasBounds, colorFor("canvas")) : ""}
     </g>
   </svg>`;
 
   const name = city?.display_name?.split(",")[0] || city?.name || "map";
   const suffix = frameStyle ? `-framed-${frameOrientation}` : "";
-  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  return {
+    blob: new Blob([svg], { type: "image/svg+xml" }),
+    filename: `city-frame-${name.toLowerCase().replace(/[<>:"/\\|?*]/g, "-")}${suffix}.svg`
+  };
+}
+
+export function exportToSVG({ blob, filename }: MapSVG) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `city-frame-${name.toLowerCase().replace(/[<>:"/\\|?*]/g, "-")}${suffix}.svg`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();

@@ -1,0 +1,23 @@
+.panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 110;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid #e7e3da;
+  border-radius: 6px;
+  background: #fff;
+  color: #1f2a24;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.ping {
+  margin-top: 3px;
+  color: #646d67;
+  font-size: 11px;
+}

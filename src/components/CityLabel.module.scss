@@ -1,29 +1,140 @@
 @import url("https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;600&family=Jost:wght@200;300;400&display=swap");
 
 .cityLabel {
+  --label-inset: clamp(8px, 3cqw, 20px);
+  --label-padding: clamp(8px, 4cqh, 24px);
+
   position: absolute;
   bottom: 0;
   left: 0;
   right: 0;
   width: 100%;
-  padding-top: 120px;
-  padding-bottom: 18px;
+  max-height: 100%;
+  box-sizing: border-box;
+  padding: var(--label-padding);
+  background-color: var(--label-bg);
   color: var(--label-color, #1a1a1a);
   pointer-events: none;
   z-index: 10;
+  text-align: center;
+  overflow: clip;
+  overflow-wrap: anywhere;
+
+  &[data-label-style="fade"] {
+    padding: clamp(16px, 16cqh, 120px) clamp(6px, 3cqw, 18px)
+      clamp(6px, 2.5cqh, 18px);
+    background: linear-gradient(
+      to bottom,
+      transparent 0%,
+      var(--label-bg) var(--label-fade-stop)
+    );
+  }
+
+  &[data-label-style="top-rule"] {
+    border-top: 2px solid currentColor;
+  }
+
+  &[data-label-style="square-cartouche"] {
+    left: 50%;
+    right: auto;
+    bottom: var(--label-inset);
+    width: min(64cqw, 70cqh, 230px);
+    max-height: calc(100% - 2 * var(--label-inset));
+    transform: translateX(-50%);
+    display: grid;
+    align-content: safe center;
+    border: 1px solid currentColor;
+  }
+
+  &[data-label-style="right-plaque"],
+  &[data-label-style="title-block"] {
+    --label-padding: clamp(6px, 2.5cqh, 14px);
+
+    left: auto;
+    right: var(--label-inset);
+    bottom: var(--label-inset);
+    max-height: calc(100% - 2 * var(--label-inset));
+    width: max-content;
+    max-width: min(55cqw, 220px);
+    border: 1px solid currentColor;
+    text-align: left;
+
+    .inner,
+    .details {
+      align-items: flex-start;
+    }
+
+    .city {
+      font-size: clamp(12px, min(4cqw, 5cqh), 21px);
+      letter-spacing: 0.1em;
+    }
+
+    .country,
+    .message {
+      font-size: clamp(8px, 2cqw, 10px);
+      letter-spacing: 0.12em;
+      font-weight: 600;
+    }
+  }
+
+  &[data-label-style="title-block"] {
+    inset: var(--label-inset) auto auto var(--label-inset);
+    max-width: min(70cqw, 260px);
+    border: 0;
+    background-color: var(--label-color);
+    color: var(--label-bg);
+
+    .city {
+      font-weight: 600;
+    }
+
+    .country,
+    .message {
+      opacity: 0.85;
+    }
+  }
+
+  &[data-label-style="double-rule"] {
+    inset: auto var(--label-inset) var(--label-inset);
+    width: auto;
+    max-height: calc(100% - 2 * var(--label-inset));
+    border-block: 1px solid currentColor;
+  }
+
+  &[data-label-style="split-caption"] {
+    .inner {
+      flex-direction: row;
+      justify-content: space-between;
+      gap: var(--label-inset);
+    }
+
+    .city {
+      text-align: left;
+    }
+
+    .details {
+      align-items: flex-end;
+      text-align: right;
+    }
+  }
 }
 
-.inner {
+.inner,
+.details {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
 }
 
+.details:empty {
+  display: none;
+}
+
 .city {
   font-family: "Cormorant Garamond", serif;
-  font-weight: 300;
-  font-size: clamp(1.8rem, 2.5vw, 32px);
+  font-weight: 400;
+  font-size: clamp(15px, min(5.5cqw, 6cqh), 32px);
   letter-spacing: 0.18em;
   text-transform: uppercase;
   margin: 0;
@@ -32,8 +143,8 @@
 
 .country {
   font-family: "Jost", sans-serif;
-  font-weight: 200;
-  font-size: clamp(0.6rem, 1.5vw, 0.75rem);
+  font-weight: 600;
+  font-size: clamp(8px, min(2.2cqw, 2.5cqh), 12px);
   letter-spacing: 0.35em;
   text-transform: uppercase;
   margin: 0;
@@ -42,8 +153,8 @@
 
 .message {
   font-family: "Jost", sans-serif;
-  font-weight: 300;
-  font-size: clamp(0.55rem, 1.2vw, 0.7rem);
+  font-weight: 600;
+  font-size: clamp(8px, min(2.5cqw, 2.5cqh), 13px);
   letter-spacing: 0.2em;
   text-transform: uppercase;
   margin: 0;

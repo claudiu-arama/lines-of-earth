@@ -1,17 +1,21 @@
-import { STYLE_OPTIONS, THEMES } from "constants/layerConfigs";
+import {
+  CITY_LABEL_STYLES,
+  STYLE_OPTIONS,
+  THEMES
+} from "constants/layerConfigs";
 
 import style from "./MapControls.module.scss";
 
-import type { FrameStyle } from "constants/layerConfigs";
+import type { CityLabelStyle, FrameStyle } from "constants/layerConfigs";
 import type { ReactNode } from "react";
 
 const pickerStyles = {
-  Style: {
+  tile: {
     grid: style.styleGrid,
     option: style.styleOption,
     name: style.styleName
   },
-  Theme: {
+  swatch: {
     grid: style.themeSwatches,
     option: style.themeSwatch,
     name: style.themeName
@@ -19,19 +23,23 @@ const pickerStyles = {
 };
 
 type MapOptionPickerProps<Value extends string | number> = {
-  label: keyof typeof pickerStyles;
+  label: string;
+  appearance?: keyof typeof pickerStyles;
   options: readonly { value: Value; name: string; preview: ReactNode }[];
   selected: Value;
   onChange: (value: Value) => void;
+  disabled?: boolean;
 };
 
 function MapOptionPicker<Value extends string | number>({
   label,
+  appearance = "tile",
   options,
   selected,
-  onChange
+  onChange,
+  disabled
 }: MapOptionPickerProps<Value>) {
-  const classes = pickerStyles[label];
+  const classes = pickerStyles[appearance];
 
   return (
     <div className={style.section}>
@@ -43,6 +51,7 @@ function MapOptionPicker<Value extends string | number>({
             key={value}
             className={classes.option}
             aria-pressed={selected === value}
+            disabled={disabled}
             onClick={() => onChange(value)}
           >
             {preview}
@@ -59,6 +68,22 @@ const frameOptions = STYLE_OPTIONS.map((value) => ({
   name: value.charAt(0).toUpperCase() + value.slice(1),
   preview: (
     <span className={style.styleIcon} data-style={value} aria-hidden="true" />
+  )
+}));
+
+const cityLabelOptions = (
+  Object.keys(CITY_LABEL_STYLES) as CityLabelStyle[]
+).map((value) => ({
+  value,
+  name: CITY_LABEL_STYLES[value],
+  preview: (
+    <span
+      className={style.labelStyleIcon}
+      data-label-style={value}
+      aria-hidden="true"
+    >
+      <span className={style.labelStyleSample} />
+    </span>
   )
 }));
 
@@ -109,9 +134,29 @@ export function ThemePicker({
   return (
     <MapOptionPicker
       label="Theme"
+      appearance="swatch"
       options={themeOptions}
       selected={selected}
       onChange={onChange}
+    />
+  );
+}
+
+export function CityLabelStylePicker({
+  selected,
+  onChange,
+  disabled
+}: Pick<
+  MapOptionPickerProps<CityLabelStyle>,
+  "selected" | "onChange" | "disabled"
+>) {
+  return (
+    <MapOptionPicker
+      label="City label style"
+      options={cityLabelOptions}
+      selected={selected}
+      onChange={onChange}
+      disabled={disabled}
     />
   );
 }

@@ -32,13 +32,14 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
 }
 
 .wall {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 10;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  container-type: size;
   background: transparent;
   pointer-events: none;
 }
@@ -82,24 +83,26 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
 
 .frameOuterVisible {
   --aspect: 0.7142857; // 5/7 portrait
-  --frame-max-h: 90vh;
-  --frame-max-w: 92vw;
+  --frame-gutter: clamp(10px, 3cqh, 28px);
+  --frame-max-h: calc(100cqh - 2 * var(--frame-gutter));
+  --frame-max-w: calc(100cqw - 2 * var(--frame-gutter));
+  --frame-height: min(var(--frame-max-h), var(--frame-max-w) / var(--aspect));
+  --frame-width: min(var(--frame-max-w), var(--frame-max-h) * var(--aspect));
+  --frame-unit: clamp(
+    0.5px,
+    calc(min(var(--frame-width), var(--frame-height)) / 500),
+    1px
+  );
 
   aspect-ratio: var(--aspect);
-  height: min(var(--frame-max-h), var(--frame-max-w) / var(--aspect));
-  width: min(var(--frame-max-w), var(--frame-max-h) * var(--aspect));
+  height: var(--frame-height);
+  width: var(--frame-width);
 
   // Shared "hanging on the wall" depth — independent of border style,
   // so every style still reads as a framed piece rather than a flat rect.
   box-shadow:
     0 28px 90px rgba(0, 0, 0, 0.55),
     0 8px 22px rgba(0, 0, 0, 0.35);
-  transform-origin: center bottom;
-
-  @media (max-width: 700px) {
-    --frame-max-h: 78vh;
-    --frame-max-w: 95vw;
-  }
 }
 
 .frameOuterLandscape {
@@ -153,7 +156,7 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   &::before {
     content: "";
     position: absolute;
-    inset: -2px;
+    inset: min(-1px, -2 * var(--frame-unit));
     background: var(--frame-rim-color);
     pointer-events: none;
   }
@@ -238,12 +241,20 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   overflow: clip;
 }
 
+.mapOpening {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  container-type: size;
+}
+
 .canvas {
   display: block;
   cursor: grab;
   min-width: 0;
   min-height: 0;
   pointer-events: auto;
+  touch-action: none;
 
   &:active {
     cursor: grabbing;
@@ -252,6 +263,20 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
 
 .canvasHidden {
   display: none;
+}
+
+.pinPlacementTarget {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: crosshair;
+
+  &:focus-visible {
+    outline: 2px solid #2f6f57;
+    outline-offset: -2px;
+  }
 }
 
 .loadingScreen {
@@ -301,33 +326,6 @@ $font-stack: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   text-align: center;
   margin: 0;
   line-height: 1.5;
-
-  strong {
-    color: $text-dark;
-    font-weight: 700;
-  }
-}
-
-.progressTrack {
-  width: 100%;
-  height: 4px;
-  background: $border-soft;
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.progressFill {
-  height: 100%;
-  background: $accent;
-  border-radius: 999px;
-  transition: width 0.3s ease;
-}
-
-.loadingError {
-  font-size: 11px;
-  color: #c0392b;
-  text-align: center;
-  margin: 0;
 }
 
 .cancelButton {

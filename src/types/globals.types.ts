@@ -6,32 +6,21 @@ export interface CityData {
   type: string;
   lat: string;
   lon: string;
-  areaId: number | null;
+  osmId: number;
+  osmType: "node" | "way" | "relation";
   boundingbox: string[];
   name?: string;
   country?: string;
 }
 
-type NominatimAddress = {
-  [key: string]: string | undefined;
-  city_district?: string;
-  county?: string;
-  state_district?: string;
-  state?: string;
-  country?: string;
-  country_code?: string;
-};
-
-export interface NominatimResponseData {
-  display_name: string;
-  osm_type: string;
-  osm_id: number | null;
-  boundingbox: string[];
-  lat: string;
-  lon: string;
-  addresstype: string;
-  address: NominatimAddress;
-  name: string | undefined;
+export interface OverpassMirrorHealth {
+  id: string;
+  name: string;
+  latencyMs: number | null;
+  checkedAt: number | null;
+  httpStatus: number | null;
+  cooldownMs: number;
+  recentFailures: number;
 }
 
 export interface ResponseRoadsMember {
@@ -74,6 +63,7 @@ export interface ResponseRoadsData {
 export type DrawScene = {
   drawScene: () => void;
   drawSceneFull: () => void;
+  redrawNow: () => void;
 };
 
 export interface GeoCoordinates {
@@ -84,6 +74,11 @@ export interface GeoCoordinates {
 export interface Position {
   x: number;
   y: number;
+}
+
+export interface LocationPin {
+  position: Position;
+  color: string;
 }
 
 export interface CanvasCoords {

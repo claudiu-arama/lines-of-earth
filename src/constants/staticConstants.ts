@@ -7,8 +7,6 @@ export const PERCENT_45 = 45;
 
 export const MOBILE_MAX_WIDTH = 768;
 
-export const FETCH_TIMEOUT_MS = 95000;
-
 export const COLOR_PRESETS = [
   "#ffffff",
   "#f8f8f8",
@@ -155,3 +153,7 @@ export const COLOR_PRESETS = [
 ];
 
 export const SCALE_BASE = 0.005;
+export const MIN_MAP_ZOOM_MULTIPLIER = 0.25;
+// Slider maximum (integer of at least 2) and actual maximum (greater than 1×).
+export const MAX_ZOOM_SLIDER_PERCENT = 1000;
+export const MAX_ZOOM_MULTIPLIER = 5000;

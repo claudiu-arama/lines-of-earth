@@ -27,6 +27,57 @@ body {
   pointer-events: none;
 }
 
+.mapPane {
+  position: absolute;
+  inset: 0;
+}
+
+.mapLayout {
+  width: 100%;
+  height: 100dvh;
+  display: grid;
+  grid-template: "controls map" minmax(0, 1fr) / 380px minmax(0, 1fr);
+
+  .searchOverlay,
+  .mapPane {
+    position: relative;
+    inset: auto;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .searchOverlay {
+    grid-area: controls;
+    width: auto;
+  }
+
+  .mapPane {
+    grid-area: map;
+  }
+
+  &.controlsCollapsed {
+    grid-template-columns: 64px minmax(0, 1fr);
+
+    .searchOverlay {
+      padding: 10px;
+    }
+  }
+
+  @media (max-width: $map-stack-breakpoint) {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    grid-template: "map" clamp(220px, 70svh, 720px) "controls" auto / minmax(
+        0,
+        1fr
+      );
+
+    &.controlsCollapsed {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
+
 .mapViewport {
   position: relative;
 

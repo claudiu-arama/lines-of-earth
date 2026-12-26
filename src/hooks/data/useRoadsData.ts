@@ -1,46 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { arrayofAPIs as api } from "constants/apis";
-import { recursiveFetch } from "helpers/overpassService";
-import { getRoadsQuery } from "helpers/queryHelpers";
+import { responseRoads } from "helpers/formatCityHelper";
+import { fetchCityRoads } from "helpers/osmProxy";
 
-import type {
-  CityData,
-  ResponseRoads,
-  ResponseRoadsData
-} from "../../types/globals.types";
-import type { QueryClient } from "@tanstack/react-query";
+import type { CityData } from "../../types/globals.types";
+import type { RefObject } from "react";
 
-// TODO: replace `any` with proper types
-export const useRoadsData = (
-  queryCity: CityData | null,
-  responseRoads: (data: ResponseRoadsData) => ResponseRoads,
-  options: any,
-  setMirrorIndex: React.Dispatch<React.SetStateAction<number | null>>,
-  fetchDurationRef: React.RefObject<number | null>,
-  queryClient: QueryClient
-) => {
-  return useQuery<ResponseRoads>({
-    queryKey: ["roads", queryCity?.areaId ?? null],
+export function useRoadsData(
+  city: CityData | null,
+  fetchDurationRef: RefObject<number | null>
+) {
+  return useQuery({
+    queryKey: ["roads", city?.osmType, city?.osmId, city?.boundingbox],
+    enabled: city !== null,
     queryFn: async ({ signal }) => {
-      if (!queryCity) throw new Error("No city selected");
-      const rawResonse = await recursiveFetch(
-        api,
-        getRoadsQuery(queryCity),
-        0,
-        null,
-        setMirrorIndex as React.Dispatch<React.SetStateAction<number | null>>,
-        signal,
-        performance.now(),
-        fetchDurationRef,
-        queryClient,
-        queryCity
-      );
-      return responseRoads(rawResonse);
+      if (!city) throw new Error("No city selected");
+      const start = performance.now();
+      const data = await fetchCityRoads(city, signal);
+      fetchDurationRef.current =
+        Math.round((performance.now() - start) * 100) / 100;
+      return responseRoads(data);
     },
-    ...options,
+    staleTime: 3 * 60 * 1000,
+    gcTime: 3 * 60 * 1000,
     retry: false,
-    throwOnError: false,
-    structuralSharing: false
+    throwOnError: false
   });
-};
+}

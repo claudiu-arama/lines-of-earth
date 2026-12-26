@@ -69,6 +69,18 @@ export async function isOpen(instanceId: string): Promise<boolean> {
   }
 }
 
+export async function getCircuitStatus(instanceId: string) {
+  const [remaining, failures] = await Promise.all([
+    redisClient.pttl(openKey(instanceId)),
+    redisClient.zcount(
+      failuresKey(instanceId),
+      `(${Date.now() - OVERPASS_CONFIG.failureWindowMs}`,
+      "+inf"
+    )
+  ]);
+  return { cooldownMs: Math.max(0, remaining), recentFailures: failures };
+}
+
 export async function filterHealthy(instanceIds: string[]): Promise<string[]> {
   if (instanceIds.length === 0) return [];
 

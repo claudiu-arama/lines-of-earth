@@ -6,22 +6,25 @@ import { OVERPASS_CONFIG, OVERPASS_INSTANCES } from "./config.ts";
 import type { OverpassInstance } from "./types.ts";
 
 const RANKING_KEY = "overpass:latency:ranking";
+const PROBE_RESULTS_KEY = "overpass:health:probes";
 const PROBE_LOCK_KEY = "overpass:latency:probe-lock";
 const PROBE_LOCK_TTL_MS = 10000;
 
 interface ProbeResult {
   id: string;
-  rttMs: number;
+  rttMs: number | null;
+  checkedAt: number;
+  httpStatus: number | null;
 }
 
 /**
  * Probes an Overpass instance to measure its latency.
  * @param instance OverpassInstance - The Overpass instance to probe.
- * @returns Promise<ProbeResult | null> - The result of the probe or null if it failed.
+ * @returns The result of the probe, including unsuccessful checks.
  */
 export async function probeInstance(
   instance: OverpassInstance
-): Promise<ProbeResult | null> {
+): Promise<ProbeResult> {
   const start = performance.now();
 
   try {
@@ -29,14 +32,24 @@ export async function probeInstance(
       signal: AbortSignal.timeout(OVERPASS_CONFIG.probeTimeoutMs)
     });
 
-    if (!response.ok) return null;
+    const rttMs = performance.now() - start;
+    const type = response.headers.get("content-type") ?? "";
+    const validStatus = response.ok && !/html|xml/i.test(type);
+    void response.body?.cancel().catch(() => undefined);
 
     return {
       id: instance.id,
-      rttMs: performance.now() - start
+      rttMs: validStatus ? rttMs : null,
+      checkedAt: Date.now(),
+      httpStatus: response.status
     };
   } catch {
-    return null;
+    return {
+      id: instance.id,
+      rttMs: null,
+      checkedAt: Date.now(),
+      httpStatus: null
+    };
   }
 }
 
@@ -52,28 +65,18 @@ export async function refreshRanking(): Promise<void> {
   if (!acquired) return;
 
   try {
-    const results = await Promise.allSettled(
-      OVERPASS_INSTANCES.map(probeInstance)
-    );
+    // Another request may have refreshed the cache before we acquired the lock.
+    if (await redisClient.exists(PROBE_RESULTS_KEY)) return;
+    const results = await Promise.all(OVERPASS_INSTANCES.map(probeInstance));
 
-    const successful = results
-      .filter(
-        (result): result is PromiseFulfilledResult<ProbeResult> =>
-          result.status === "fulfilled" && result.value !== null
-      )
-      .map((result) => result.value);
-
-    if (successful.length === 0) return;
-
-    const pipeline = redisClient.pipeline();
+    const ttl = Math.ceil(OVERPASS_CONFIG.priorityCacheTtlMs / 1000);
+    const pipeline = redisClient.multi();
     pipeline.del(RANKING_KEY);
-    successful.forEach(({ id, rttMs }) => {
-      pipeline.zadd(RANKING_KEY, rttMs, id);
+    results.forEach(({ id, rttMs }) => {
+      if (rttMs !== null) pipeline.zadd(RANKING_KEY, rttMs, id);
     });
-    pipeline.expire(
-      RANKING_KEY,
-      Math.ceil(OVERPASS_CONFIG.priorityCacheTtlMs / 1000)
-    );
+    pipeline.expire(RANKING_KEY, ttl);
+    pipeline.set(PROBE_RESULTS_KEY, JSON.stringify(results), "EX", ttl);
 
     await pipeline.exec();
   } catch (error) {
@@ -81,6 +84,14 @@ export async function refreshRanking(): Promise<void> {
   } finally {
     await redisClient.del(PROBE_LOCK_KEY).catch(() => {});
   }
+}
+
+export async function getProbeResults(): Promise<ProbeResult[]> {
+  const cached = await redisClient.get(PROBE_RESULTS_KEY);
+  if (cached) return JSON.parse(cached) as ProbeResult[];
+
+  void refreshRanking();
+  return [];
 }
 
 /**
@@ -93,7 +104,7 @@ export async function getRankedInstanceIds(): Promise<string[]> {
 
     if (ranked.length > 0) return ranked;
 
-    void refreshRanking();
+    if (!(await redisClient.exists(PROBE_RESULTS_KEY))) void refreshRanking();
 
     return OVERPASS_INSTANCES.map((instance) => instance.id);
   } catch (error) {

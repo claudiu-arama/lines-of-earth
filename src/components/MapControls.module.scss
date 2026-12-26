@@ -65,9 +65,28 @@ $field-bg: #f6f4ee;
     transform 0.5s ease-in-out;
 
   &.anchored {
-    top: 20px;
-    left: 20px;
+    position: relative;
+    inset: auto;
+    max-width: none;
+    max-height: none;
+    height: 100%;
     transform: none;
+    transition: none;
+    border-radius: 0;
+    box-shadow: none;
+
+    .panelBody {
+      flex: 1;
+      min-height: 0;
+    }
+
+    @media (max-width: $map-stack-breakpoint) {
+      height: auto;
+
+      .panelBody {
+        overflow: visible;
+      }
+    }
   }
 }
 
@@ -145,6 +164,13 @@ $field-bg: #f6f4ee;
 .searchForm {
   margin: 0;
   padding: 0;
+}
+
+.attribution {
+  flex-shrink: 0;
+  padding: 8px 20px;
+  color: $text-muted;
+  font-size: 10px;
 }
 
 .searchWrapper {
@@ -343,6 +369,12 @@ $field-bg: #f6f4ee;
   gap: 6px;
 }
 
+.pinActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
 .textField {
   width: 100%;
   padding: 10px 12px;
@@ -383,7 +415,7 @@ $field-bg: #f6f4ee;
   box-sizing: border-box;
   border: 1px solid transparent;
 
-  &:hover {
+  &:enabled:hover {
     background: $field-bg;
   }
 
@@ -395,6 +427,11 @@ $field-bg: #f6f4ee;
   &:focus-visible {
     outline: 1px solid $text-dark;
     outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 }
 
@@ -445,10 +482,96 @@ $field-bg: #f6f4ee;
 .styleName {
   font-size: 10px;
   color: $text-muted;
+  text-align: center;
 
   .styleOption[aria-pressed="true"] & {
     color: $text-dark;
     font-weight: 600;
+  }
+}
+
+.labelStyleIcon {
+  position: relative;
+  width: 32px;
+  height: 26px;
+  box-sizing: border-box;
+  border: 1px solid $text-muted;
+  background:
+    linear-gradient(
+      30deg,
+      transparent 40%,
+      $border-soft 42% 46%,
+      transparent 48%
+    ),
+    linear-gradient(
+      125deg,
+      transparent 55%,
+      $border-soft 57% 62%,
+      transparent 64%
+    ),
+    $field-bg;
+
+  .styleOption[aria-pressed="true"] & {
+    border-color: $text-dark;
+  }
+}
+
+.labelStyleSample {
+  position: absolute;
+  inset: auto 0 0;
+  height: 9px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  background: $field-bg;
+  color: $text-dark;
+
+  &::after {
+    content: "";
+    width: 8px;
+    height: 2px;
+    background: currentColor;
+  }
+
+  [data-label-style="fade"] & {
+    background: linear-gradient(transparent, $field-bg 55%);
+  }
+
+  [data-label-style="top-rule"] & {
+    border-top: 1px solid;
+  }
+
+  [data-label-style="square-cartouche"] & {
+    inset: auto 9px 3px;
+    height: 12px;
+    border: 1px solid;
+  }
+
+  [data-label-style="right-plaque"] & {
+    inset: auto 2px 2px auto;
+    width: 13px;
+    border: 1px solid;
+  }
+
+  [data-label-style="double-rule"] & {
+    inset: auto 3px 2px;
+    border-block: 1px solid;
+  }
+
+  [data-label-style="split-caption"] & {
+    justify-items: start;
+    padding-left: 3px;
+
+    &::after {
+      box-shadow: 16px 0 currentColor;
+    }
+  }
+
+  [data-label-style="title-block"] & {
+    inset: 2px auto auto 2px;
+    width: 15px;
+    color: $field-bg;
+    background: $text-dark;
   }
 }
 
@@ -577,39 +700,4 @@ $field-bg: #f6f4ee;
   font-size: 12px;
   font-weight: 700;
   color: $text-dark;
-}
-
-// ─── Sticky footer: Add to cart ─────────────────────────────────────
-
-.footer {
-  flex-shrink: 0;
-  padding: 16px 20px;
-  border-top: 1px solid $border-soft;
-}
-
-.addToCart {
-  all: unset;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  padding: 13px 12px;
-  background: $accent;
-  color: #fff;
-  border-radius: $field-radius;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition: background 0.15s;
-
-  &:hover {
-    background: darken($accent, 6%);
-  }
-}
-
-.cartPrice {
-  opacity: 0.85;
-  font-weight: 500;
 }

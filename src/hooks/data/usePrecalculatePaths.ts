@@ -1,17 +1,16 @@
-import React, { useEffect } from "react";
+import { useEffect } from "react";
 
 import { forEachMapPath } from "helpers/mapGeometry";
 
-import type { CanvasCoords, ResponseRoads } from "../../types/globals.types";
+import type { ResponseRoads } from "../../types/globals.types";
+import type { Dispatch, RefObject, SetStateAction } from "react";
 
 export function usePrecalculatePaths(
   processedData: ResponseRoads | null,
-  containerRef: React.RefObject<HTMLDivElement | null>,
-  setPathObjects: React.Dispatch<
-    React.SetStateAction<Record<string, Path2D> | null>
-  >,
-  transformRef: React.RefObject<CanvasCoords>,
-  renderDurationRef: React.RefObject<number | null>
+  containerRef: RefObject<HTMLDivElement | null>,
+  setPathObjects: Dispatch<SetStateAction<Record<string, Path2D> | null>>,
+  resetZoom: (scale: number) => void,
+  renderDurationRef: RefObject<number | null>
 ) {
   useEffect(() => {
     if (!processedData) {
@@ -60,7 +59,7 @@ export function usePrecalculatePaths(
     });
 
     if (!cancelled) {
-      transformRef.current.scale = calculatedScale;
+      resetZoom(calculatedScale);
       setPathObjects(pathLayers);
       renderDurationRef.current =
         Math.round((performance.now() - startTime) * 100) / 100;
@@ -69,5 +68,11 @@ export function usePrecalculatePaths(
     return () => {
       cancelled = true;
     };
-  }, [processedData]);
+  }, [
+    processedData,
+    containerRef,
+    setPathObjects,
+    resetZoom,
+    renderDurationRef
+  ]);
 }

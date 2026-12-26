@@ -22,11 +22,7 @@ export interface GeocodingProviderConfig<TData> {
 }
 
 // Default parseData function
-function defaultParseData(
-  data: GeocodingResponse,
-  query?: string,
-  limit?: number
-): GeocodingResult[] {
+function defaultParseData(data: GeocodingResponse): GeocodingResult[] {
   if (!Array.isArray(data?.features)) {
     throw new Error(
       "Expected a GeoJSON FeatureCollection with a 'features' array."
@@ -68,7 +64,9 @@ export function createGeocodingProvider<TData = GeocodingResponse>(
         url.searchParams.set(key, value);
       }
 
-      const response = await osmFetch(url);
+      const response = await osmFetch(url, {
+        signal: AbortSignal.timeout(10000)
+      });
 
       if (!response.ok) {
         throw new AppError({

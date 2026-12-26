@@ -1,12 +1,17 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  MAX_ZOOM_MULTIPLIER,
+  MIN_MAP_ZOOM_MULTIPLIER,
+  SCALE_BASE
+} from "constants/staticConstants";
+import { debounce } from "helpers/utilities";
 
 import type {
   CanvasCoords,
   DrawScene,
   Position
 } from "../../types/globals.types";
-
-import { debounce } from "./../../helpers/utilities";
 
 interface CameraState {
   isDragging: boolean;
@@ -28,6 +33,7 @@ interface CameraState {
   lastPinchMid: Position;
   canvasRect: DOMRect | null;
   needsFullDraw: boolean;
+  redrawImmediately: boolean;
 }
 
 export const useCameraControls = (
@@ -37,11 +43,29 @@ export const useCameraControls = (
 ) => {
   const drawSceneRef = useRef(drawScene.drawScene);
   const drawSceneFullRef = useRef(drawScene.drawSceneFull);
+  const redrawNowRef = useRef(drawScene.redrawNow);
+  const initialScaleRef = useRef(1);
+  const queueSliderZoomRef = useRef<(zoom: number) => void>(null);
+  const [zoom, setZoom] = useState(1);
+
+  const resetZoom = useCallback(
+    (scale: number) => {
+      const initialScale =
+        Number.isFinite(scale) && scale > 0 ? scale : SCALE_BASE;
+      initialScaleRef.current = initialScale;
+      transformRef.current.scale = initialScale;
+      setZoom(1);
+    },
+    [transformRef]
+  );
+
+  const setSliderZoom = (zoom: number) => queueSliderZoomRef.current?.(zoom);
 
   useEffect(() => {
     drawSceneRef.current = drawScene.drawScene;
     drawSceneFullRef.current = drawScene.drawSceneFull;
-  }, [drawScene.drawScene, drawScene.drawSceneFull]);
+    redrawNowRef.current = drawScene.redrawNow;
+  }, [drawScene.drawScene, drawScene.drawSceneFull, drawScene.redrawNow]);
 
   useEffect(() => {
     const canvas = canvasRef?.current;
@@ -60,7 +84,8 @@ export const useCameraControls = (
       lastPinchDist: 0,
       lastPinchMid: { x: 0, y: 0 },
       canvasRect: null,
-      needsFullDraw: false
+      needsFullDraw: false,
+      redrawImmediately: false
     };
 
     const debouncedFullDraw = debounce(() => {
@@ -77,13 +102,20 @@ export const useCameraControls = (
 
       if (state.pendingZoom) {
         const { factor, x, y, panX, panY } = state.pendingZoom;
+        const initialScale = initialScaleRef.current;
+        const scale = Math.min(
+          initialScale * MAX_ZOOM_MULTIPLIER,
+          Math.max(
+            initialScale * MIN_MAP_ZOOM_MULTIPLIER,
+            transf.scale * factor
+          )
+        );
+        const ratio = scale / transf.scale;
 
-        transf.x = x - (x - transf.x) * factor;
-        transf.y = y - (y - transf.y) * factor;
-        transf.scale *= factor;
-
-        transf.x += panX;
-        transf.y += panY;
+        transf.x = x + (transf.x - x) * ratio + panX;
+        transf.y = y + (transf.y - y) * ratio + panY;
+        transf.scale = scale;
+        setZoom(scale / initialScale);
 
         state.pendingZoom = null;
         state.needsFullDraw = true;
@@ -100,8 +132,10 @@ export const useCameraControls = (
 
       if (hasChanges || state.needsFullDraw) {
         if (state.needsFullDraw) {
-          drawSceneFullRef.current();
+          if (state.redrawImmediately) redrawNowRef.current();
+          else drawSceneFullRef.current();
           state.needsFullDraw = false;
+          state.redrawImmediately = false;
         } else {
           drawSceneRef.current();
         }
@@ -128,32 +162,36 @@ export const useCameraControls = (
       scheduleFrame(false);
     };
 
-    const queueZoom = (zoomConfig: CameraState["pendingZoom"]) => {
-      if (state.pendingZoom) {
-        state.pendingZoom = {
-          factor:
-            state.pendingZoom.factor *
-            (zoomConfig && zoomConfig.factor ? zoomConfig.factor : 1),
-          x: zoomConfig && zoomConfig.x ? zoomConfig.x : 0,
-          y: zoomConfig && zoomConfig.y ? zoomConfig.y : 0,
-          panX:
-            state.pendingZoom.panX +
-            (zoomConfig && zoomConfig.panX ? zoomConfig.panX : 0),
-          panY:
-            state.pendingZoom.panY +
-            (zoomConfig && zoomConfig.panY ? zoomConfig.panY : 0)
-        };
-      } else {
-        state.pendingZoom = {
-          factor: zoomConfig.factor,
-          x: zoomConfig.centerX,
-          y: zoomConfig.centerY,
-          panX: zoomConfig.panX,
-          panY: zoomConfig.panY
-        };
-      }
+    const queueZoom = (zoom: NonNullable<CameraState["pendingZoom"]>) => {
+      const previous = state.pendingZoom;
+      state.pendingZoom = previous
+        ? {
+            ...zoom,
+            factor: previous.factor * zoom.factor,
+            panX: previous.panX + zoom.panX,
+            panY: previous.panY + zoom.panY
+          }
+        : zoom;
       scheduleFrame(true);
     };
+
+    queueSliderZoomRef.current = (zoom) => {
+      const { width, height } = canvas.getBoundingClientRect();
+      if (!width || !height) return;
+
+      const scale = initialScaleRef.current * zoom;
+      state.pendingZoom = {
+        factor: scale / transformRef.current.scale,
+        x: width / 2,
+        y: height / 2,
+        panX: 0,
+        panY: 0
+      };
+      setZoom(zoom);
+      state.redrawImmediately = true;
+      scheduleFrame(true);
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
       if (e.cancelable) e.preventDefault();
 
@@ -215,9 +253,12 @@ export const useCameraControls = (
     };
 
     const handlePointerUp = (e: PointerEvent) => {
-      state.pointers.delete(e.pointerId);
+      if (!state.pointers.delete(e.pointerId)) return;
 
       if (state.pointers.size === 0) {
+        if (state.isDragging && e.type === "pointerup") {
+          panTo(e.clientX, e.clientY);
+        }
         state.isDragging = false;
         state.isPinchZooming = false;
         state.canvasRect = null;
@@ -249,7 +290,7 @@ export const useCameraControls = (
       const centerX = e.clientX - rect.left;
       const centerY = e.clientY - rect.top;
 
-      queueZoom({ factor, centerX, centerY, panX: 0, panY: 0 });
+      queueZoom({ factor, x: centerX, y: centerY, panX: 0, panY: 0 });
     };
 
     canvas.addEventListener("pointerdown", handlePointerDown, {
@@ -261,6 +302,7 @@ export const useCameraControls = (
     canvas.addEventListener("wheel", handleWheel, { passive: false });
 
     return () => {
+      queueSliderZoomRef.current = null;
       canvas.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
@@ -270,5 +312,7 @@ export const useCameraControls = (
       if (state.rafId) cancelAnimationFrame(state.rafId);
       debouncedFullDraw.cancel();
     };
-  }, []);
+  }, [canvasRef, transformRef]);
+
+  return { zoom, setSliderZoom, resetZoom };
 };
