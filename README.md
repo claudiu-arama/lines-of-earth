@@ -31,8 +31,8 @@ src/
 
 **Data flow, roughly:**
 
-1. `QueryForm` submits a city search to `/api/cities/search`.
-2. City search and road requests go through the local API. The server calls Nominatim and Overpass and uses Redis to cache city searches and track Overpass mirror health.
+1. `QueryForm` searches Nominatim directly through `nominatimService.ts`.
+2. `overpassService.ts` queries the configured mirrors directly from the browser, with local latency-based routing and fallback.
 3. `formatCityHelper` reshapes the raw Overpass response; `usePrecalculatePaths` converts geometry into drawable `Path2D` objects.
 4. `useDrawLogic` renders those paths onto `<canvas>` inside `MapViewport`, styled per the active layer/color preset (`constants/layerConfigs`).
 5. `exportToSVG` can re-render the same processed data as a standalone SVG file for export/printing.
@@ -43,7 +43,7 @@ Path aliases are configured (see [Tooling](#tooling)) so imports read from the p
 
 The project is being incrementally migrated from `.js`/`.jsx` to `.ts`/`.tsx`. All tooling is already in place — `tsconfig.json`, path aliases, ESLint, and Vite all understand TypeScript today — so files can be converted one at a time without breaking anything in between.
 
-- **Converted:** most of `src/helpers/` (`mathHelpers.ts`, `utilities.ts`, `osmProxy.ts`, etc.)
+- **Converted:** most of `src/helpers/` (`mathHelpers.ts`, `utilities.ts`, `nominatimService.ts`, etc.)
 - **Not yet converted:** all of `src/components/`, all of `src/hooks/`, and a few remaining files in `src/helpers/` and `src/constants/`
 
 If you're converting a file, rename `.jsx` → `.tsx` (or `.js` → `.ts` for non-JSX files), then run `pnpm run typecheck` to see what needs annotating. Small, incremental PRs are preferred over large batch conversions.
@@ -72,92 +72,22 @@ pnpm run dev
 
 Then open the printed `localhost` URL.
 
-## Running the backend (server + Redis)
+## Direct browser deployment (develop/vercel-direct)
 
-The browser sends city and road requests to the proxy server (`server/`) through same-origin `/api` routes. In development, Vite forwards those requests to `http://127.0.0.1:3000`. A deployed frontend needs its hosting service to forward `/api/*` to the backend under the same origin.
+This branch runs without Express, Redis, or a Vite API proxy. The browser requests Nominatim and Overpass directly. The server source and Docker setup remain in the repository for the backend deployment workflow; the frontend only imports the pure Overpass query builder.
 
-The server depends on **Redis** (used for Overpass mirror health-tracking and latency-based routing), so it isn't enough to just run the server on its own — Redis needs to be reachable too.
+City suggestions use the existing 500 ms debounce, with a one-second minimum interval between upstream requests per tab and a 24-hour sessionStorage cache. The existing permission for autocomplete should cover the deployment; the published [public Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) prohibits autocomplete without permission and limits request rates. This standalone trial cannot enforce a shared request limit across visitors. Use a provider endpoint you have permission to access for the intended traffic. Set `VITE_NOMINATIM_URL` to an approved alternative base URL if needed.
 
-### Option A — Docker Compose (recommended)
+Mirror latency, fallback, and temporary cooldowns run in browser memory. The two worldwide mirrors are tried first, followed by a regional mirror if the city's bounds fit its coverage. A failed status probe does not prevent an interpreter query. See the browser Network and Console tabs to inspect upstream requests and CORS errors.
 
-This starts both the server and Redis. Compose supplies the Redis image and configures `REDIS_URL=redis://redis:6379` inside the server container. Host ports 3000 and 6379 bind to loopback for local development.
+### Deploy on Vercel
 
-Check the CLI, Compose plugin, and running engine:
+1. Import the GitHub repository and select the Vite preset with the repository root as the project root.
+2. Select this branch as the deployment branch (or use its preview deployment).
+3. The included `vercel.json` pins the package manager and builds the static `dist` directory. There is no backend configuration or Redis service to provision.
+4. Open the Vercel URL and test search, map rendering, preview, and export.
 
-```bash
-docker --version
-docker compose version
-docker info
-```
-
-On Ubuntu, either [Docker Desktop](https://docs.docker.com/desktop/setup/install/linux/ubuntu/) or [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/ubuntu/) works. If Docker Desktop is installed and stopped, launch it from the desktop or run `systemctl --user start docker-desktop`.
-
-From the repo root, start the containers and wait for both health checks:
-
-```bash
-docker compose up -d --build --wait
-```
-
-The first run downloads Redis and builds the API image. Your local `server/` folder is mounted into the API container for development.
-
-**Verify it's up:**
-
-```bash
-docker compose ps
-docker compose exec redis redis-cli ping
-curl -fsS http://127.0.0.1:3000/health
-```
-
-Redis should respond `PONG` and the API should respond `OK`. Then run `pnpm run dev` from the repo root and open the URL Vite prints. Type at least three characters of a city name. Suggestions are requested after a 500 ms pause.
-
-The proxy uses Redis to cache city suggestions and enforce a one-second request interval. `NOMINATIM_URL` can point the server at a different Nominatim instance. Consult the provider about use of autocomplete for your deployment. [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)
-
-**View logs** (useful if something looks wrong):
-
-```bash
-docker compose logs -f server
-```
-
-In Docker Desktop, open **Containers**, expand the Compose project, select **server**, and open **Logs**. Retry the city lookup and look for `[overpass] Mirror request failed`. The entry shows the mirror, elapsed time, HTTP status, response content type, and failure reason. In browser DevTools, the `/api/roads` response shows the proxy's error code.
-
-The proxy tries Private.coffee, VK Maps, and any configured worldwide providers first. For city bounds within the configured European or North American coverage, it can also fall back to the corresponding Dresel endpoint. The coverage checks use conservative rectangles within each extract, so some cities near the edges use the worldwide providers. [Dresel endpoint coverage](https://ovp.dresel.systems/en/faq.html#data)
-
-To add worldwide providers, set `OVERPASS_EXTRA_API_URLS` on the server to a comma-separated list of complete interpreter URLs. For example, NextGIS supplies a worldwide endpoint of the form `https://overpass.nextgis.com/YOUR_API_KEY/api/interpreter`. With Compose, set the variable in the environment where you run `docker compose up -d server` so the server container picks it up. [Public Overpass API instances](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances)
-
-**Stop everything:**
-
-```bash
-docker compose down
-```
-
-### Option B — Run the server directly on your machine
-
-Only needed if you specifically want to run the server outside Docker. You still need Redis reachable somewhere — the simplest way is to start just the Redis container from the same Compose file and run the server yourself:
-
-```bash
-docker compose up -d redis
-cd server
-pnpm install                 # first time only
-pnpm dev
-```
-
-The server reads `REDIS_URL` from the environment, falling back to `redis://localhost:6379` if unset — which matches the port Docker Compose exposes, so no extra configuration is needed.
-
-For a fully native setup on Ubuntu, use `redis-server --version` and `redis-cli --version` to check for a local install. Install Redis and its CLI using `sudo apt update` and `sudo apt install redis-server redis-tools`, then run `sudo systemctl enable --now redis-server` and verify with `redis-cli ping`. Use one Redis instance on port 6379.
-
-### What's available once it's running
-
-| Endpoint                                                                                               | Purpose                                                                                                   |
-| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `GET /health`                                                                                          | Liveness check                                                                                            |
-| `GET /api/cities/search?q=<query>`                                                                     | Geocode a free-text query into city matches                                                               |
-| `GET /api/roads?osm_id=<id>&osm_type=<node\|way\|relation>&bounding_box=<minLat,maxLat,minLon,maxLon>` | Fetch road/landmark/waterway geometry for a city (`bounding_box` only required when `osm_type` is `node`) |
-
-### Troubleshooting
-
-- **Port already in use (3000 or 6379):** something else on your machine is bound to that port — stop it, or check `docker compose ps` for a stale container from a previous run.
-- **`/api/roads` returns `502 OVERPASS_UNAVAILABLE`:** the public Overpass mirrors the server proxies to are shared, free infrastructure and occasionally rate-limit or slow down under load — this isn't necessarily a bug. Wait a bit and retry; `/api/cities/search` failing the same way is a stronger signal something's actually broken, since Nominatim is a separate, generally more available service.
-- **Changes to server code aren't reflected:** confirm you're running via `docker compose up` (which mounts `server/` live) rather than a stale built image — `docker compose up --build` forces a rebuild if needed.
+Vercel's Git integration creates preview deployments for pushed branches. For a test with an already deployed project, push this branch and open its preview URL in Vercel. [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite)
 
 ## Scripts
 

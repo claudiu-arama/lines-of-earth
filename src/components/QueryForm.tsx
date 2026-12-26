@@ -9,7 +9,7 @@ import { LAYERS, STYLE_OPTIONS, THEMES } from "constants/layerConfigs";
 import { BLURRED_PLACEHOLDER } from "constants/staticConstants";
 import { createMapSVG } from "helpers/exportToSVG";
 import { formatLatLon } from "helpers/mathHelpers";
-import { fetchCitySuggestions } from "helpers/osmProxy";
+import { fetchCitySuggestions } from "helpers/nominatimService";
 import { usePrecalculatePaths } from "hooks/data/usePrecalculatePaths";
 import { useRoadsData } from "hooks/data/useRoadsData";
 import { useBackgroundImage } from "hooks/ui/useBackgroundImage";

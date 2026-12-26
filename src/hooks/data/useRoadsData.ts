@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { responseRoads } from "helpers/formatCityHelper";
-import { fetchCityRoads } from "helpers/osmProxy";
+import { fetchCityRoads } from "helpers/overpassService";
 
 import type { CityData } from "../../types/globals.types";
 import type { RefObject } from "react";

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchOverpassHealth } from "helpers/osmProxy";
+import { fetchOverpassHealth } from "helpers/overpassService";
 
 import styles from "./OverpassHealthPanel.module.scss";
 

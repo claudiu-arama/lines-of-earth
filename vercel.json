@@ -1,0 +1,6 @@
+{
+  "framework": "vite",
+  "installCommand": "HUSKY=0 npx --yes pnpm@11.13.0 install --frozen-lockfile --filter lines-of-earth...",
+  "buildCommand": "npx --yes pnpm@11.13.0 run build",
+  "outputDirectory": "dist"
+}
