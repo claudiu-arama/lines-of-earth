@@ -155,7 +155,7 @@ export function MapControls({
 
       <div className={style.header}>
         <LogoMark />
-        <h1 className={style.title}>City Frames</h1>
+        <h1 className={style.title}>City Mesh</h1>
       </div>
 
       <div className={style.panelBody}>
